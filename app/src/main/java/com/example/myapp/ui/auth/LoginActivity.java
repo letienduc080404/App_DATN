@@ -10,6 +10,7 @@ import androidx.lifecycle.ViewModelProvider;
 
 import com.example.myapp.MainActivity;
 import com.example.myapp.databinding.ActivityLoginBinding;
+import com.example.myapp.ui.UiInsetsHelper;
 import com.example.myapp.ui.viewmodel.AuthViewModel;
 
 public class LoginActivity extends AppCompatActivity {
@@ -22,6 +23,7 @@ public class LoginActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         binding = ActivityLoginBinding.inflate(getLayoutInflater());
         setContentView(binding.getRoot());
+        UiInsetsHelper.applyAuthScreenInsets(this, binding.layoutLoginRoot, true);
 
         viewModel = new ViewModelProvider(this).get(AuthViewModel.class);
 

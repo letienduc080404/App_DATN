@@ -4,6 +4,7 @@ import com.google.gson.JsonObject;
 import okhttp3.ResponseBody;
 import retrofit2.Call;
 import retrofit2.http.Body;
+import retrofit2.http.DELETE;
 import retrofit2.http.GET;
 import retrofit2.http.Header;
 import retrofit2.http.POST;
@@ -22,6 +23,10 @@ public interface AgriApiService {
     // Tạo Tenant (Dành cho Admin)
     @POST("api/tenant")
     Call<JsonObject> createTenant(@Header("X-Authorization") String authHeader, @Body JsonObject request);
+
+    // Xóa Tenant (Rollback khi đăng ký thất bại giữa chừng)
+    @DELETE("api/tenant/{tenantId}")
+    Call<Void> deleteTenant(@Header("X-Authorization") String authHeader, @Path("tenantId") String tenantId);
 
     // Tạo User cho Tenant (Dành cho Admin)
     @POST("api/user?sendActivationMail=false")

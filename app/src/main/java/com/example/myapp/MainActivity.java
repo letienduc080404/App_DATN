@@ -8,10 +8,11 @@ import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentManager;
 import androidx.fragment.app.FragmentTransaction;
 
-import com.example.myapp.data.local.AppDatabase;
 import com.example.myapp.data.local.SessionManager;
 import com.example.myapp.data.remote.ApiClient;
+import com.example.myapp.data.repository.AgriRepositoryImpl;
 import com.example.myapp.databinding.ActivityMainBinding;
+import com.example.myapp.ui.UiInsetsHelper;
 import com.example.myapp.ui.auth.LoginActivity;
 import com.example.myapp.ui.fragments.AlertFragment;
 import com.example.myapp.ui.fragments.ChatAILocalFragment;
@@ -49,6 +50,12 @@ public class MainActivity extends AppCompatActivity {
         // Khởi tạo ViewBinding
         binding = ActivityMainBinding.inflate(getLayoutInflater());
         setContentView(binding.getRoot());
+        UiInsetsHelper.applyMainScreenInsets(
+                this,
+                binding.mainLayout,
+                binding.fragmentContainer,
+                binding.bottomNavigation
+        );
 
         // Hiển thị Fragment mặc định (Dashboard) khi lần đầu chạy app
         if (savedInstanceState == null) {
@@ -125,11 +132,11 @@ public class MainActivity extends AppCompatActivity {
         // 1. Xóa token / session
         sessionManager.clearSession();
 
-        // 2. Xóa toàn bộ cache Room Database trên background thread
+        // 2. Chỉ xóa cache cảm biến/cảnh báo/thiết bị của phiên cũ; giữ nguyên lịch sử Chat AI theo từng tài khoản
         ExecutorService executor = Executors.newSingleThreadExecutor();
-        executor.execute(() -> {
-            AppDatabase.getDatabase(getApplicationContext()).clearAllTables();
-        });
+        executor.execute(() ->
+                AgriRepositoryImpl.getInstance(getApplicationContext()).clearLocalDataSync()
+        );
 
         // 3. Hủy WorkManager sync
         WorkManager.getInstance(this).cancelUniqueWork("AgriSyncWork");

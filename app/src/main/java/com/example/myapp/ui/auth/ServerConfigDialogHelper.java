@@ -1,9 +1,11 @@
 package com.example.myapp.ui.auth;
 
 import android.content.Context;
+import android.util.TypedValue;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -21,18 +23,21 @@ final class ServerConfigDialogHelper {
     }
 
     static void show(Context context, AuthViewModel viewModel) {
+        int padH = dpToPx(context, 20);
+        int padV = dpToPx(context, 12);
+
         EditText input = new EditText(context);
         input.setText(viewModel.getServerUrl());
         input.setSingleLine(true);
-        input.setPadding(40, 30, 40, 30);
+        input.setPadding(dpToPx(context, 14), dpToPx(context, 12), dpToPx(context, 14), dpToPx(context, 12));
 
         LinearLayout container = new LinearLayout(context);
         container.setOrientation(LinearLayout.VERTICAL);
-        container.setPadding(48, 16, 48, 16);
+        container.setPadding(padH, padV, padH, padV);
 
         TextView tvHint = new TextView(context);
         tvHint.setText("Chọn nhanh hoặc nhập URL máy chủ ThingsBoard:");
-        tvHint.setPadding(0, 0, 0, 16);
+        tvHint.setPadding(0, 0, 0, dpToPx(context, 8));
         container.addView(tvHint);
         container.addView(input);
 
@@ -49,9 +54,12 @@ final class ServerConfigDialogHelper {
                 "Dùng Máy Ảo Emulator (10.0.2.2:9090)",
                 "http://10.0.2.2:9090/");
 
+        ScrollView scrollView = new ScrollView(context);
+        scrollView.addView(container);
+
         new AlertDialog.Builder(context)
                 .setTitle("Cấu hình Máy Chủ ThingsBoard")
-                .setView(container)
+                .setView(scrollView)
                 .setPositiveButton("Lưu", (dialog, which) -> {
                     String url = input.getText().toString().trim();
                     if (viewModel.setServerUrl(url)) {
@@ -62,6 +70,13 @@ final class ServerConfigDialogHelper {
                 })
                 .setNegativeButton("Hủy", null)
                 .show();
+    }
+
+    private static int dpToPx(Context context, int dp) {
+        return Math.round(TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP,
+                dp,
+                context.getResources().getDisplayMetrics()));
     }
 
     private static void addPresetButton(Context context, LinearLayout container, EditText input, String label, String url) {

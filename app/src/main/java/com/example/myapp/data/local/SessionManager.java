@@ -2,14 +2,18 @@ package com.example.myapp.data.local;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.util.Base64;
 import android.util.Log;
 
 import androidx.security.crypto.EncryptedSharedPreferences;
 import androidx.security.crypto.MasterKey;
 
 import com.example.myapp.BuildConfig;
+import com.google.gson.Gson;
+import com.google.gson.JsonObject;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.util.Locale;
 
@@ -19,6 +23,7 @@ public class SessionManager {
 
     private static final String PREF_NAME = "agri_secure_prefs";
     private static final String KEY_TOKEN = "jwt_token";
+    private static final String KEY_USER_EMAIL = "user_email";
     private static final String KEY_IS_LOGGED_IN = "is_logged_in";
     private static final String KEY_SERVER_URL = "server_url";
     private static final String KEY_DEFAULT_SERVER_URL = "default_server_url";
@@ -74,6 +79,85 @@ public class SessionManager {
                 .putString(KEY_TOKEN, token)
                 .putBoolean(KEY_IS_LOGGED_IN, true)
                 .apply();
+    }
+
+    public void saveUserEmail(String email) {
+        if (email == null) {
+            return;
+        }
+        String normalized = email.trim().toLowerCase(Locale.ROOT);
+        if (normalized.isEmpty()) {
+            return;
+        }
+        sharedPreferences.edit()
+                .putString(KEY_USER_EMAIL, normalized)
+                .apply();
+    }
+
+    public String getUserEmail() {
+        return sharedPreferences.getString(KEY_USER_EMAIL, null);
+    }
+
+    /**
+     * Khóa định danh tài khoản hiện tại để tách biệt lịch sử chat AI theo từng user.
+     */
+    public String getCurrentAccountKey() {
+        return resolveAccountKey(getUserEmail(), getToken());
+    }
+
+    public static String resolveAccountKey(String savedEmail, String jwtToken) {
+        if (savedEmail != null && !savedEmail.trim().isEmpty()) {
+            return savedEmail.trim().toLowerCase(Locale.ROOT);
+        }
+        if ("mock_admin_token".equals(jwtToken)) {
+            return "mockadmin";
+        }
+        String subject = extractSubjectFromJwt(jwtToken);
+        if (subject != null && !subject.isEmpty()) {
+            return subject;
+        }
+        return "guest";
+    }
+
+    public static String extractSubjectFromJwt(String jwtToken) {
+        if (jwtToken == null || jwtToken.trim().isEmpty()) {
+            return null;
+        }
+        String[] parts = jwtToken.trim().split("\\.");
+        if (parts.length < 2 || parts[1].isEmpty()) {
+            return null;
+        }
+        try {
+            byte[] decodedBytes = decodeBase64Url(parts[1]);
+            String payloadJson = new String(decodedBytes, StandardCharsets.UTF_8);
+            JsonObject payload = new Gson().fromJson(payloadJson, JsonObject.class);
+            if (payload == null) {
+                return null;
+            }
+            if (payload.has("sub") && !payload.get("sub").isJsonNull()) {
+                String sub = payload.get("sub").getAsString().trim();
+                if (!sub.isEmpty()) {
+                    return sub.toLowerCase(Locale.ROOT);
+                }
+            }
+            if (payload.has("userId") && !payload.get("userId").isJsonNull()) {
+                String userId = payload.get("userId").getAsString().trim();
+                if (!userId.isEmpty()) {
+                    return userId.toLowerCase(Locale.ROOT);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    private static byte[] decodeBase64Url(String input) {
+        // Dùng java.util.Base64 nếu chạy trên JVM unit test (android.util.Base64 bị mock mặc định)
+        try {
+            return java.util.Base64.getUrlDecoder().decode(input);
+        } catch (Throwable ignored) {
+            return Base64.decode(input, Base64.URL_SAFE | Base64.NO_WRAP | Base64.NO_PADDING);
+        }
     }
 
     public String getToken() {

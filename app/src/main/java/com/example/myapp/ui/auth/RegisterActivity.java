@@ -2,12 +2,14 @@ package com.example.myapp.ui.auth;
 
 import android.content.Intent;
 import android.os.Bundle;
+import android.util.Patterns;
 import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.lifecycle.ViewModelProvider;
 
 import com.example.myapp.databinding.ActivityRegisterBinding;
+import com.example.myapp.ui.UiInsetsHelper;
 import com.example.myapp.ui.viewmodel.AuthViewModel;
 
 public class RegisterActivity extends AppCompatActivity {
@@ -20,6 +22,13 @@ public class RegisterActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         binding = ActivityRegisterBinding.inflate(getLayoutInflater());
         setContentView(binding.getRoot());
+        UiInsetsHelper.applyAuthScreenInsets(
+                this,
+                binding.layoutRegisterRoot,
+                false,
+                binding.btnBack,
+                binding.btnServerConfig
+        );
 
         viewModel = new ViewModelProvider(this).get(AuthViewModel.class);
 
@@ -43,10 +52,18 @@ public class RegisterActivity extends AppCompatActivity {
                 binding.tilEmail.setError("Vui lòng nhập email");
                 return;
             }
+            if (!Patterns.EMAIL_ADDRESS.matcher(email).matches()) {
+                binding.tilEmail.setError("Email không đúng định dạng");
+                return;
+            }
             binding.tilEmail.setError(null);
 
             if (password.isEmpty()) {
                 binding.tilPassword.setError("Vui lòng nhập mật khẩu");
+                return;
+            }
+            if (password.length() < 6) {
+                binding.tilPassword.setError("Mật khẩu phải có ít nhất 6 ký tự");
                 return;
             }
             binding.tilPassword.setError(null);
@@ -83,7 +100,11 @@ public class RegisterActivity extends AppCompatActivity {
         // Đăng ký thành công
         viewModel.getRegisterResult().observe(this, result -> {
             if ("OK".equals(result)) {
-                Toast.makeText(this, "Đăng ký thành công! Vui lòng đăng nhập.", Toast.LENGTH_LONG).show();
+                Toast.makeText(
+                        this,
+                        "Đăng ký thành công! Bạn có thể đăng nhập trên App và Web ThingsBoard.",
+                        Toast.LENGTH_LONG
+                ).show();
                 // Quay về LoginActivity
                 Intent intent = new Intent(this, LoginActivity.class);
                 intent.setFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);

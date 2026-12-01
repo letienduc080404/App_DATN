@@ -140,4 +140,36 @@ public class ThingsBoardParserTest {
         assertEquals(97.0, entity.ecValue, 0.001);
         assertEquals(59, ThingsBoardParser.extractBattery(json, null));
     }
+
+    @Test
+    public void extractActivationToken_parsesPlainAndQuotedLinks() {
+        assertEquals(
+                "abc123XYZ",
+                ThingsBoardParser.extractActivationToken(
+                        "https://emission-entertain-deprive.ngrok-free.dev/api/noauth/activate?activateToken=abc123XYZ"
+                )
+        );
+        assertEquals(
+                "tok_999",
+                ThingsBoardParser.extractActivationToken(
+                        "\"http://localhost:9090/api/noauth/activate?activateToken=tok_999&foo=bar\"\n"
+                )
+        );
+        assertNull(ThingsBoardParser.extractActivationToken("http://localhost:9090/no-token"));
+    }
+
+    @Test
+    public void extractThingsBoardErrorMessage_handlesNgrokOfflineAndJsonMessage() {
+        String ngrokMsg = ThingsBoardParser.extractThingsBoardErrorMessage(
+                404,
+                "The endpoint emission-entertain-deprive.ngrok-free.dev is offline.\nERR_NGROK_3200"
+        );
+        assertTrue(ngrokMsg.contains("ngrok đang tắt"));
+
+        String tbMsg = ThingsBoardParser.extractThingsBoardErrorMessage(
+                400,
+                "{\"status\":400,\"message\":\"User with email already exists!\"}"
+        );
+        assertEquals("User with email already exists!", tbMsg);
+    }
 }

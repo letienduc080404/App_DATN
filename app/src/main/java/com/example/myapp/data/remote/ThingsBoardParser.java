@@ -2,6 +2,7 @@ package com.example.myapp.data.remote;
 
 import com.example.myapp.data.local.entities.AlertEntity;
 import com.example.myapp.data.local.entities.SensorDataEntity;
+import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -344,5 +345,52 @@ public final class ThingsBoardParser {
         } catch (Exception e) {
             return null;
         }
+    }
+
+    /**
+     * Trích xuất activateToken từ activationLink do ThingsBoard trả về.
+     */
+    public static String extractActivationToken(String link) {
+        if (link == null) {
+            return null;
+        }
+        String marker = "activateToken=";
+        int idx = link.indexOf(marker);
+        if (idx < 0) {
+            return null;
+        }
+        String rest = link.substring(idx + marker.length()).trim();
+        StringBuilder token = new StringBuilder();
+        for (int i = 0; i < rest.length(); i++) {
+            char c = rest.charAt(i);
+            if (c == '&' || c == '"' || c == '\'' || Character.isWhitespace(c)) {
+                break;
+            }
+            token.append(c);
+        }
+        return token.length() > 0 ? token.toString() : null;
+    }
+
+    /**
+     * Trích xuất thông báo lỗi dễ hiểu từ response lỗi của ThingsBoard hoặc ngrok.
+     */
+    public static String extractThingsBoardErrorMessage(int httpCode, String rawBody) {
+        if (rawBody != null) {
+            String trimmed = rawBody.trim();
+            if (trimmed.contains("ERR_NGROK_3200") || trimmed.toLowerCase(Locale.ROOT).contains("endpoint") && trimmed.toLowerCase(Locale.ROOT).contains("is offline")) {
+                return "Server hoặc ngrok đang tắt (HTTP " + httpCode + "). Hãy bật lại server/ngrok trước khi đăng ký.";
+            }
+            if (trimmed.startsWith("{")) {
+                try {
+                    JsonObject obj = new Gson().fromJson(trimmed, JsonObject.class);
+                    String msg = getString(obj, "message");
+                    if (msg != null && !msg.trim().isEmpty()) {
+                        return msg.trim();
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        return "Mã lỗi HTTP " + httpCode;
     }
 }

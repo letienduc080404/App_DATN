@@ -7,6 +7,7 @@ import androidx.room.OnConflictStrategy;
 import androidx.room.Query;
 
 import com.example.myapp.data.local.entities.AlertEntity;
+import com.example.myapp.data.local.entities.ChatMessageEntity;
 import com.example.myapp.data.local.entities.DeviceEntity;
 import com.example.myapp.data.local.entities.SensorDataEntity;
 
@@ -43,4 +44,13 @@ public interface AgriDao {
 
     @Query("DELETE FROM devices")
     void deleteAllDevices();
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    long insertChatMessage(ChatMessageEntity message);
+
+    @Query("SELECT * FROM chat_messages WHERE accountKey = :accountKey ORDER BY id ASC")
+    List<ChatMessageEntity> getChatMessagesByAccountSync(String accountKey);
+
+    @Query("DELETE FROM chat_messages WHERE accountKey = :accountKey")
+    void deleteChatMessagesByAccount(String accountKey);
 }

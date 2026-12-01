@@ -7,6 +7,7 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.lifecycle.ViewModelProvider;
 
 import com.example.myapp.databinding.ActivityForgotPasswordBinding;
+import com.example.myapp.ui.UiInsetsHelper;
 import com.example.myapp.ui.viewmodel.AuthViewModel;
 
 public class ForgotPasswordActivity extends AppCompatActivity {
@@ -19,6 +20,12 @@ public class ForgotPasswordActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         binding = ActivityForgotPasswordBinding.inflate(getLayoutInflater());
         setContentView(binding.getRoot());
+        UiInsetsHelper.applyAuthScreenInsets(
+                this,
+                binding.layoutForgotRoot,
+                false,
+                binding.btnBack
+        );
 
         viewModel = new ViewModelProvider(this).get(AuthViewModel.class);
 

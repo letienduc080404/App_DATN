@@ -61,17 +61,20 @@ public class ApiClient {
                             return chain.proceed(requestBuilder.build());
                         }
 
-                        // Đính kèm token
-                        String token = sessionManager.getToken();
-                        if (token != null && !token.isEmpty() && !"mock_admin_token".equals(token)) {
-                            requestBuilder.header("X-Authorization", "Bearer " + token);
+                        // Đính kèm token từ Session nếu request chưa tự truyền header X-Authorization
+                        boolean hasExplicitAuthHeader = originalRequest.header("X-Authorization") != null;
+                        if (!hasExplicitAuthHeader) {
+                            String token = sessionManager.getToken();
+                            if (token != null && !token.isEmpty() && !"mock_admin_token".equals(token)) {
+                                requestBuilder.header("X-Authorization", "Bearer " + token);
+                            }
                         }
 
                         Request newRequest = requestBuilder.build();
                         Response response = chain.proceed(newRequest);
 
-                        // Bắt lỗi 401 Unauthorized (chỉ kích hoạt khi token thật bị hết hạn)
-                        if (response.code() == 401) {
+                        // Bắt lỗi 401 Unauthorized (chỉ kích hoạt khi request dùng token phiên đăng nhập hiện tại)
+                        if (response.code() == 401 && !hasExplicitAuthHeader) {
                             String curToken = sessionManager.getToken();
                             if (curToken != null && !curToken.isEmpty() && !"mock_admin_token".equals(curToken)) {
                                 sessionManager.clearSession();

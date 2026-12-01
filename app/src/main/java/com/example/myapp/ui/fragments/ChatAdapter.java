@@ -1,7 +1,12 @@
 package com.example.myapp.ui.fragments;
 
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.view.LayoutInflater;
+import android.view.View;
 import android.view.ViewGroup;
+import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.DiffUtil;
@@ -27,10 +32,22 @@ import com.example.myapp.domain.model.ChatMessage;
  */
 public class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
 
+    public interface OnAiMessageClickListener {
+        void onAiMessageClick(ChatMessage message);
+    }
+
     private static final int VIEW_TYPE_USER = 1;
     private static final int VIEW_TYPE_AI   = 2;
 
     private java.util.List<ChatMessage> messages = new java.util.ArrayList<>();
+    private OnAiMessageClickListener aiMessageClickListener;
+
+    public ChatAdapter() {
+    }
+
+    public ChatAdapter(OnAiMessageClickListener aiMessageClickListener) {
+        this.aiMessageClickListener = aiMessageClickListener;
+    }
 
     /**
      * PERF: Thay notifyDataSetChanged() bằng DiffUtil manual để tính diff
@@ -86,7 +103,7 @@ public class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         if (holder instanceof UserViewHolder) {
             ((UserViewHolder) holder).bind(message);
         } else if (holder instanceof AiViewHolder) {
-            ((AiViewHolder) holder).bind(message);
+            ((AiViewHolder) holder).bind(message, aiMessageClickListener);
         }
     }
 
@@ -116,14 +133,32 @@ public class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             super(binding.getRoot());
             this.binding = binding;
         }
-        void bind(ChatMessage message) {
+        void bind(ChatMessage message, OnAiMessageClickListener clickListener) {
             // Hiển thị “AI đang suy nghĩ...” khi là tin nhắn tạm chờ Gemini trả về
             if ("__THINKING__".equals(message.getText())) {
                 binding.tvMessage.setText("… AI đang suy nghĩ");
                 binding.tvMessage.setAlpha(0.6f);
+                binding.layoutActionsAi.setVisibility(View.GONE);
+                binding.btnSpeakAi.setOnClickListener(null);
+                binding.btnCopyAi.setOnClickListener(null);
             } else {
                 binding.tvMessage.setText(message.getText());
                 binding.tvMessage.setAlpha(1.0f);
+                binding.layoutActionsAi.setVisibility(View.VISIBLE);
+                binding.btnSpeakAi.setOnClickListener(v -> {
+                    if (clickListener != null) {
+                        clickListener.onAiMessageClick(message);
+                    }
+                });
+                binding.btnCopyAi.setOnClickListener(v -> copyMessageToClipboard(v.getContext(), message.getText()));
+            }
+        }
+
+        private void copyMessageToClipboard(Context context, String text) {
+            ClipboardManager clipboard = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
+            if (clipboard != null) {
+                clipboard.setPrimaryClip(ClipData.newPlainText("AgriGuard AI", text));
+                Toast.makeText(context, "Đã sao chép nội dung tin nhắn", Toast.LENGTH_SHORT).show();
             }
         }
     }

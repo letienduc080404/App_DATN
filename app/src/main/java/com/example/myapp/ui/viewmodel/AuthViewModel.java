@@ -10,6 +10,7 @@ import androidx.lifecycle.MutableLiveData;
 import com.example.myapp.data.local.SessionManager;
 import com.example.myapp.data.remote.AgriApiService;
 import com.example.myapp.data.remote.ApiClient;
+import com.example.myapp.data.remote.ThingsBoardParser;
 import com.google.gson.JsonObject;
 
 import retrofit2.Call;
@@ -62,6 +63,7 @@ public class AuthViewModel extends AndroidViewModel {
 
         // Backdoor cho Mock Admin nếu người dùng muốn kiểm thử offline
         if ("mockadmin".equals(email) && "admin".equals(password)) {
+            sessionManager.saveUserEmail("mockadmin");
             sessionManager.saveToken("mock_admin_token");
             com.example.myapp.data.repository.AgriRepositoryImpl.getInstance(getApplication())
                     .injectMockAdminData();
@@ -85,6 +87,7 @@ public class AuthViewModel extends AndroidViewModel {
                     if (token != null) {
                         ApiClient.resetAuthErrorEvent();
                         sessionManager.clearActiveDevice();
+                        sessionManager.saveUserEmail(email);
                         sessionManager.saveToken(token);
 
                         // Xóa sạch cache mock/tài khoản cũ rồi đồng bộ danh sách thiết bị & dữ liệu thật từ ThingsBoard
@@ -118,8 +121,14 @@ public class AuthViewModel extends AndroidViewModel {
 
     // ───── ĐĂNG KÝ TENANT MỚI TRÊN THINGSBOARD ─────
     public void register(String email, String password, String deviceName) {
+        String cleanEmail = email != null ? email.trim() : "";
+        String cleanPassword = password != null ? password : "";
+        String cleanDeviceName = deviceName != null ? deviceName.trim() : "";
+
         isLoading.setValue(true);
         java.util.concurrent.Executors.newSingleThreadExecutor().execute(() -> {
+            String sysToken = null;
+            String createdTenantId = null;
             try {
                 AgriApiService api = getApiService();
 
@@ -130,39 +139,46 @@ public class AuthViewModel extends AndroidViewModel {
 
                 Response<JsonObject> sysRes = api.login(sysLogin).execute();
                 if (!sysRes.isSuccessful() || sysRes.body() == null || !sysRes.body().has("token")) {
-                    postError("Không thể xác thực quyền quản trị hệ thống để tạo Tenant.");
+                    String detail = extractResponseError(sysRes);
+                    if (sysRes.code() == 401) {
+                        postError("Không thể xác thực quyền quản trị hệ thống trên server (401). " + detail);
+                    } else {
+                        postError("Đăng ký thất bại: " + detail);
+                    }
                     return;
                 }
-                String sysToken = "Bearer " + sysRes.body().get("token").getAsString();
+                sysToken = "Bearer " + sysRes.body().get("token").getAsString();
 
-                // 2. Tạo Tenant mới (Nông trại)
+                // 2. Tạo Tenant mới (kèm email để tránh trùng title khi nhiều tài khoản đặt cùng tên trạm)
                 JsonObject tenantReq = new JsonObject();
-                String farmTitle = (deviceName != null && !deviceName.trim().isEmpty()) ? 
-                        "Nông trại " + deviceName.trim() : "Nông trại " + email;
+                String farmTitle = !cleanDeviceName.isEmpty()
+                        ? "Nông trại " + cleanDeviceName + " (" + cleanEmail + ")"
+                        : "Nông trại " + cleanEmail;
                 tenantReq.addProperty("title", farmTitle);
-                tenantReq.addProperty("email", email);
+                tenantReq.addProperty("email", cleanEmail);
 
                 Response<JsonObject> tenantRes = api.createTenant(sysToken, tenantReq).execute();
-                if (!tenantRes.isSuccessful() || tenantRes.body() == null) {
-                    postError("Tạo nông trại thất bại (" + tenantRes.code() + "). Email hoặc tên có thể đã tồn tại.");
+                if (!tenantRes.isSuccessful() || tenantRes.body() == null || !tenantRes.body().has("id")) {
+                    postError("Tạo nông trại thất bại: " + extractResponseError(tenantRes));
                     return;
                 }
-                String tenantId = tenantRes.body().getAsJsonObject("id").get("id").getAsString();
+                createdTenantId = tenantRes.body().getAsJsonObject("id").get("id").getAsString();
 
-                // 3. Tạo tài khoản Tenant Admin
+                // 3. Tạo tài khoản Tenant Admin cho nông trại vừa tạo
                 JsonObject userReq = new JsonObject();
                 JsonObject tIdObj = new JsonObject();
                 tIdObj.addProperty("entityType", "TENANT");
-                tIdObj.addProperty("id", tenantId);
+                tIdObj.addProperty("id", createdTenantId);
                 userReq.add("tenantId", tIdObj);
-                userReq.addProperty("email", email);
+                userReq.addProperty("email", cleanEmail);
                 userReq.addProperty("authority", "TENANT_ADMIN");
                 userReq.addProperty("firstName", "Chủ");
                 userReq.addProperty("lastName", "Trang trại");
 
                 Response<JsonObject> userRes = api.createUser(sysToken, userReq).execute();
-                if (!userRes.isSuccessful() || userRes.body() == null) {
-                    postError("Tạo tài khoản thất bại. Email này có thể đã được đăng ký trên hệ thống.");
+                if (!userRes.isSuccessful() || userRes.body() == null || !userRes.body().has("id")) {
+                    rollbackTenantQuietly(api, sysToken, createdTenantId);
+                    postError("Tạo tài khoản thất bại: " + extractResponseError(userRes));
                     return;
                 }
                 String userId = userRes.body().getAsJsonObject("id").get("id").getAsString();
@@ -170,19 +186,14 @@ public class AuthViewModel extends AndroidViewModel {
                 // 4. Lấy link kích hoạt và trích xuất token
                 Response<okhttp3.ResponseBody> linkRes = api.getActivationLink(sysToken, userId).execute();
                 if (!linkRes.isSuccessful() || linkRes.body() == null) {
-                    postError("Không thể lấy mã kích hoạt tài khoản.");
+                    rollbackTenantQuietly(api, sysToken, createdTenantId);
+                    postError("Không thể lấy mã kích hoạt tài khoản: " + extractResponseError(linkRes));
                     return;
                 }
                 String link = linkRes.body().string();
-                String activateToken = null;
-                if (link.contains("activateToken=")) {
-                    int idx = link.indexOf("activateToken=");
-                    activateToken = link.substring(idx + "activateToken=".length()).trim();
-                    if (activateToken.contains("&")) {
-                        activateToken = activateToken.substring(0, activateToken.indexOf("&"));
-                    }
-                }
+                String activateToken = ThingsBoardParser.extractActivationToken(link);
                 if (activateToken == null || activateToken.isEmpty()) {
+                    rollbackTenantQuietly(api, sysToken, createdTenantId);
                     postError("Không tìm thấy mã kích hoạt tài khoản.");
                     return;
                 }
@@ -190,24 +201,30 @@ public class AuthViewModel extends AndroidViewModel {
                 // 5. Kích hoạt tài khoản và đặt mật khẩu người dùng đã nhập
                 JsonObject actReq = new JsonObject();
                 actReq.addProperty("activateToken", activateToken);
-                actReq.addProperty("password", password);
+                actReq.addProperty("password", cleanPassword);
 
                 Response<JsonObject> actRes = api.activateUser(actReq).execute();
-                if (!actRes.isSuccessful() || actRes.body() == null) {
-                    postError("Kích hoạt tài khoản thất bại (" + actRes.code() + ").");
+                if (!actRes.isSuccessful() || actRes.body() == null || !actRes.body().has("token")) {
+                    rollbackTenantQuietly(api, sysToken, createdTenantId);
+                    postError("Kích hoạt tài khoản thất bại: " + extractResponseError(actRes));
                     return;
                 }
                 String userToken = "Bearer " + actRes.body().get("token").getAsString();
 
                 // 6. Tạo thiết bị đo mặc định cho Tenant
-                if (deviceName != null && !deviceName.trim().isEmpty()) {
+                if (!cleanDeviceName.isEmpty()) {
                     JsonObject devReq = new JsonObject();
-                    devReq.addProperty("name", deviceName.trim());
+                    devReq.addProperty("name", cleanDeviceName);
                     devReq.addProperty("type", "default");
                     devReq.addProperty("label", "Trạm quan trắc nông nghiệp");
                     try {
-                        api.createDevice(userToken, devReq).execute();
-                    } catch (Exception ignored) {}
+                        Response<JsonObject> devRes = api.createDevice(userToken, devReq).execute();
+                        if (!devRes.isSuccessful()) {
+                            android.util.Log.w("REGISTER_WARN", "Tạo thiết bị mặc định thất bại: HTTP " + devRes.code());
+                        }
+                    } catch (Exception e) {
+                        android.util.Log.w("REGISTER_WARN", "Lỗi tạo thiết bị mặc định: " + e.getMessage());
+                    }
                 }
 
                 // Hoàn tất thành công
@@ -215,11 +232,39 @@ public class AuthViewModel extends AndroidViewModel {
                 registerResult.postValue("OK");
 
             } catch (Exception e) {
+                if (sysToken != null && createdTenantId != null) {
+                    rollbackTenantQuietly(getApiService(), sysToken, createdTenantId);
+                }
                 isLoading.postValue(false);
                 android.util.Log.e("REGISTER_ERROR", "Lỗi tạo tài khoản: ", e);
                 errorMessage.postValue("Lỗi kết nối khi đăng ký: " + e.getMessage());
             }
         });
+    }
+
+    private void rollbackTenantQuietly(AgriApiService api, String sysToken, String tenantId) {
+        if (sysToken == null || tenantId == null || tenantId.isEmpty()) {
+            return;
+        }
+        try {
+            api.deleteTenant(sysToken, tenantId).execute();
+        } catch (Exception e) {
+            android.util.Log.w("REGISTER_ROLLBACK", "Không thể rollback Tenant " + tenantId + ": " + e.getMessage());
+        }
+    }
+
+    private String extractResponseError(Response<?> response) {
+        if (response == null) {
+            return "Không nhận được phản hồi từ server";
+        }
+        String rawBody = null;
+        try {
+            if (response.errorBody() != null) {
+                rawBody = response.errorBody().string();
+            }
+        } catch (Exception ignored) {
+        }
+        return ThingsBoardParser.extractThingsBoardErrorMessage(response.code(), rawBody);
     }
 
     private void postError(String message) {
