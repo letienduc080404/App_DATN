@@ -1,33 +1,56 @@
 package com.example.myapp.ui.viewmodel;
 
 import android.app.Application;
+import android.os.Handler;
+import android.os.Looper;
+
 import androidx.annotation.NonNull;
 import androidx.lifecycle.AndroidViewModel;
 import androidx.lifecycle.LiveData;
 import androidx.lifecycle.MutableLiveData;
+
 import com.example.myapp.data.repository.AgriRepositoryImpl;
+import com.example.myapp.domain.model.DeviceStatus;
 import com.example.myapp.domain.model.SensorData;
 import com.example.myapp.domain.repository.AgriRepository;
+
+import java.util.List;
 
 public class DashboardViewModel extends AndroidViewModel {
 
     private final AgriRepository repository;
     private final LiveData<SensorData> sensorData;
+    private final LiveData<List<DeviceStatus>> devices;
+    private final LiveData<String> activeDeviceName;
+    private final LiveData<Boolean> activeDeviceOnlineState;
     private final MutableLiveData<Boolean> isLoading = new MutableLiveData<>(false);
-    private final android.os.Handler refreshHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Handler refreshHandler = new Handler(Looper.getMainLooper());
     private Runnable refreshRunnable;
     private boolean isAutoRefreshing = false;
 
     public DashboardViewModel(@NonNull Application application) {
         super(application);
-        // Dùng Singleton Repository
         this.repository = AgriRepositoryImpl.getInstance(application);
-        // Observe trực tiếp từ Repository (Single Source of Truth)
         this.sensorData = repository.getLatestSensorData();
+        this.devices = repository.getAllDevices();
+        this.activeDeviceName = repository.getActiveDeviceNameLiveData();
+        this.activeDeviceOnlineState = repository.getActiveDeviceOnlineLiveData();
     }
 
     public LiveData<SensorData> getSensorData() {
         return sensorData;
+    }
+
+    public LiveData<List<DeviceStatus>> getDevices() {
+        return devices;
+    }
+
+    public LiveData<String> getActiveDeviceName() {
+        return activeDeviceName;
+    }
+
+    public LiveData<Boolean> getActiveDeviceOnlineState() {
+        return activeDeviceOnlineState;
     }
 
     public LiveData<Boolean> isLoading() {
@@ -38,19 +61,20 @@ public class DashboardViewModel extends AndroidViewModel {
         return repository.getErrorEvent();
     }
 
-    /**
-     * Đồng bộ dữ liệu cảm biến mới nhất từ ThingsBoard Server
-     */
     public void refreshData() {
         isLoading.postValue(true);
         repository.syncDataFromThingsBoard();
-        // Tắt loading sau 1s
         refreshHandler.postDelayed(() -> isLoading.postValue(false), 1000);
     }
 
-    /**
-     * Bắt đầu tự động làm mới dữ liệu theo chu kỳ (mặc định mỗi 5 giây)
-     */
+    public void refreshDevices() {
+        repository.syncTenantDevices(null);
+    }
+
+    public void selectDevice(DeviceStatus device) {
+        repository.selectActiveDevice(device);
+    }
+
     public void startAutoRefresh(long intervalMillis) {
         if (isAutoRefreshing) return;
         isAutoRefreshing = true;
@@ -65,7 +89,6 @@ public class DashboardViewModel extends AndroidViewModel {
             }
         };
 
-        // Chạy ngay lần đầu và lên lịch các lần tiếp theo
         refreshRunnable.run();
     }
 

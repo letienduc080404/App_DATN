@@ -11,7 +11,7 @@ import com.example.myapp.data.local.entities.AlertEntity;
 import com.example.myapp.data.local.entities.DeviceEntity;
 import com.example.myapp.data.local.entities.SensorDataEntity;
 
-@Database(entities = {SensorDataEntity.class, AlertEntity.class, DeviceEntity.class}, version = 3)
+@Database(entities = {SensorDataEntity.class, AlertEntity.class, DeviceEntity.class}, version = 4)
 public abstract class AppDatabase extends RoomDatabase {
     private static volatile AppDatabase INSTANCE;
 

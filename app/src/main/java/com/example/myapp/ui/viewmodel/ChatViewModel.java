@@ -334,13 +334,15 @@ public class ChatViewModel extends AndroidViewModel {
 
         if (latestSensorData != null) {
             prompt.append("=== DỮ LIỆU CẢM BIẾN THỰC TẾ TỪ RUỘNG (cập nhật mới nhất) ===\n");
-            prompt.append(String.format("- Nhiệt độ: %.1f°C\n", latestSensorData.temperature));
-            prompt.append(String.format("- Độ ẩm: %.1f%%\n", latestSensorData.humidity));
-            prompt.append(String.format("- Độ pH: %.1f\n", latestSensorData.phValue));
-            prompt.append(String.format("- NPK: (N:%.1f, P:%.1f, K:%.1f) mg/kg\n",
-                    latestSensorData.nitrogen, latestSensorData.phosphorus, latestSensorData.potassium));
-            prompt.append(String.format("- Mực nước: %.1f cm\n", latestSensorData.waterLevel));
-            prompt.append(String.format("- EC: %.2f mS/cm\n", latestSensorData.ecValue));
+            prompt.append("- Nhiệt độ: ").append(formatMetric(latestSensorData.temperature, "°C")).append("\n");
+            prompt.append("- Độ ẩm: ").append(formatMetric(latestSensorData.humidity, "%")).append("\n");
+            prompt.append("- Độ pH: ").append(formatMetric(latestSensorData.phValue, "")).append("\n");
+            prompt.append("- NPK: (N:").append(formatMetric(latestSensorData.nitrogen, ""))
+                    .append(", P:").append(formatMetric(latestSensorData.phosphorus, ""))
+                    .append(", K:").append(formatMetric(latestSensorData.potassium, ""))
+                    .append(") mg/kg\n");
+            prompt.append("- Mực nước: ").append(formatMetric(latestSensorData.waterLevel, " cm")).append("\n");
+            prompt.append("- EC: ").append(formatMetric(latestSensorData.ecValue, " mS/cm")).append("\n");
             prompt.append("=== HẾT DỮ LIỆU CẢM BIẾN ===\n\n");
         } else {
             prompt.append("[Lưu ý: Chưa có dữ liệu cảm biến — trả lời dựa trên kiến thức chung]\n\n");
@@ -352,6 +354,13 @@ public class ChatViewModel extends AndroidViewModel {
         prompt.append("Người dùng hỏi: ").append(userText);
 
         return prompt.toString();
+    }
+
+    private String formatMetric(Double value, String unit) {
+        if (value == null) {
+            return "chưa có";
+        }
+        return String.format(java.util.Locale.US, "%.1f%s", value, unit);
     }
 
     private void replaceThinkingMessageAsync(String reply) {

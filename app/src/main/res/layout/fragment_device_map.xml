@@ -162,9 +162,10 @@
 
             <!-- Badge tổng số -->
             <com.google.android.material.chip.Chip
+                android:id="@+id/chip_device_count"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Xem tất cả"
+                android:text="Làm mới"
                 android:textSize="12sp"
                 app:chipBackgroundColor="@color/accent_green_light"
                 app:chipStrokeWidth="0dp"

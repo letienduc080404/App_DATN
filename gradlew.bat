@@ -38,6 +38,12 @@ for %%i in ("%APP_HOME%") do set APP_HOME=%%~fi
 @rem Add default JVM options here. You can also use JAVA_OPTS and GRADLE_OPTS to pass JVM options to this script.
 set DEFAULT_JVM_OPTS="-Xmx64m" "-Xms64m"
 
+@rem Clear conflicting legacy Android environment variable if set
+set ANDROID_PREFS_ROOT=
+
+@rem Force JAVA_HOME to Android Studio's full JBR JDK if available
+if exist "C:\Program Files\Android\Android Studio\jbr\bin\java.exe" set JAVA_HOME=C:\Program Files\Android\Android Studio\jbr
+
 @rem Find java.exe
 if defined JAVA_HOME goto findJavaFromJavaHome
 

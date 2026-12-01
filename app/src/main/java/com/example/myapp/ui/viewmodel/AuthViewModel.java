@@ -44,9 +44,12 @@ public class AuthViewModel extends AndroidViewModel {
         return sessionManager.getServerUrl();
     }
 
-    public void setServerUrl(String url) {
-        sessionManager.setServerUrl(url);
-        ApiClient.resetClient();
+    public boolean setServerUrl(String url) {
+        boolean saved = sessionManager.setServerUrl(url);
+        if (saved) {
+            ApiClient.resetClient();
+        }
+        return saved;
     }
 
     private AgriApiService getApiService() {
@@ -75,25 +78,31 @@ public class AuthViewModel extends AndroidViewModel {
         getApiService().login(body).enqueue(new Callback<JsonObject>() {
             @Override
             public void onResponse(Call<JsonObject> call, Response<JsonObject> response) {
-                isLoading.postValue(false);
                 if (response.isSuccessful() && response.body() != null) {
                     JsonObject data = response.body();
                     // ThingsBoard trả về trường "token" chứa JWT
                     String token = data.has("token") ? data.get("token").getAsString() : null;
                     if (token != null) {
                         ApiClient.resetAuthErrorEvent();
+                        sessionManager.clearActiveDevice();
                         sessionManager.saveToken(token);
-                        
-                        // Đồng bộ thiết bị và dữ liệu cảm biến đầu tiên ngay sau khi đăng nhập
-                        com.example.myapp.data.repository.AgriRepositoryImpl repo = 
-                                com.example.myapp.data.repository.AgriRepositoryImpl.getInstance(getApplication());
-                        repo.syncTenantDevices(repo::syncDataFromThingsBoard);
 
-                        loginResult.postValue("OK");
+                        // Xóa sạch cache mock/tài khoản cũ rồi đồng bộ danh sách thiết bị & dữ liệu thật từ ThingsBoard
+                        java.util.concurrent.Executors.newSingleThreadExecutor().execute(() -> {
+                            com.example.myapp.data.repository.AgriRepositoryImpl repo =
+                                    com.example.myapp.data.repository.AgriRepositoryImpl.getInstance(getApplication());
+                            repo.clearLocalDataSync();
+                            repo.syncTenantDevicesSync();
+                            repo.syncDataSync();
+                            isLoading.postValue(false);
+                            loginResult.postValue("OK");
+                        });
                     } else {
+                        isLoading.postValue(false);
                         errorMessage.postValue("Phản hồi không hợp lệ từ server");
                     }
                 } else {
+                    isLoading.postValue(false);
                     errorMessage.postValue("Sai tài khoản hoặc mật khẩu (Mã lỗi " + response.code() + ")");
                 }
             }

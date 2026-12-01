@@ -1,5 +1,6 @@
 package com.example.myapp.ui.fragments;
 
+import android.content.res.ColorStateList;
 import android.view.LayoutInflater;
 import android.view.ViewGroup;
 
@@ -12,35 +13,54 @@ import com.example.myapp.R;
 import com.example.myapp.databinding.ItemDeviceBinding;
 import com.example.myapp.domain.model.DeviceStatus;
 
+import java.util.Objects;
+
 /**
- * PERF FIX: Chuyển sang ListAdapter + DiffUtil.ItemCallback.
- * - Khi Room phát ra dữ liệu mới từ LiveData, chỉ các item có trạng thái
- *   thay đổi (pin, isActive) mới được bind lại — tránh vẽ lại toàn danh sách.
+ * Adapter hiển thị danh sách thiết bị thật từ ThingsBoard và cho phép chọn thiết bị đang theo dõi.
  */
 public class DeviceAdapter extends ListAdapter<DeviceStatus, DeviceAdapter.DeviceViewHolder> {
+
+    public interface OnDeviceClickListener {
+        void onDeviceClick(DeviceStatus device);
+    }
+
+    private final OnDeviceClickListener clickListener;
+    private String activeDeviceId;
 
     private static final DiffUtil.ItemCallback<DeviceStatus> DIFF_CALLBACK =
             new DiffUtil.ItemCallback<DeviceStatus>() {
                 @Override
                 public boolean areItemsTheSame(@NonNull DeviceStatus oldItem,
                                                @NonNull DeviceStatus newItem) {
-                    // Tên trạm là định danh duy nhất
-                    return oldItem.getName().equals(newItem.getName());
+                    if (oldItem.getDeviceId() != null && !oldItem.getDeviceId().isEmpty()
+                            && newItem.getDeviceId() != null && !newItem.getDeviceId().isEmpty()) {
+                        return oldItem.getDeviceId().equals(newItem.getDeviceId());
+                    }
+                    return Objects.equals(oldItem.getName(), newItem.getName());
                 }
 
                 @Override
                 public boolean areContentsTheSame(@NonNull DeviceStatus oldItem,
                                                   @NonNull DeviceStatus newItem) {
-                    // Chỉ vẽ lại khi pin hoặc trạng thái kết nối thay đổi
-                    return oldItem.getBattery() == newItem.getBattery()
+                    return Objects.equals(oldItem.getName(), newItem.getName())
+                            && Objects.equals(oldItem.getLabel(), newItem.getLabel())
+                            && oldItem.getBattery() == newItem.getBattery()
                             && oldItem.isActive() == newItem.isActive()
                             && oldItem.getLatitude() == newItem.getLatitude()
                             && oldItem.getLongitude() == newItem.getLongitude();
                 }
             };
 
-    public DeviceAdapter() {
+    public DeviceAdapter(OnDeviceClickListener clickListener) {
         super(DIFF_CALLBACK);
+        this.clickListener = clickListener;
+    }
+
+    public void setActiveDeviceId(String activeDeviceId) {
+        if (!Objects.equals(this.activeDeviceId, activeDeviceId)) {
+            this.activeDeviceId = activeDeviceId;
+            notifyDataSetChanged();
+        }
     }
 
     @NonNull
@@ -53,7 +73,11 @@ public class DeviceAdapter extends ListAdapter<DeviceStatus, DeviceAdapter.Devic
 
     @Override
     public void onBindViewHolder(@NonNull DeviceViewHolder holder, int position) {
-        holder.bind(getItem(position));
+        DeviceStatus item = getItem(position);
+        boolean isSelected = activeDeviceId != null
+                && !activeDeviceId.isEmpty()
+                && activeDeviceId.equals(item.getDeviceId());
+        holder.bind(item, isSelected, clickListener);
     }
 
     static class DeviceViewHolder extends androidx.recyclerview.widget.RecyclerView.ViewHolder {
@@ -64,61 +88,64 @@ public class DeviceAdapter extends ListAdapter<DeviceStatus, DeviceAdapter.Devic
             this.binding = binding;
         }
 
-        public void bind(DeviceStatus device) {
-            binding.tvDeviceName.setText(device.getName());
+        public void bind(DeviceStatus device, boolean isSelected, OnDeviceClickListener clickListener) {
+            binding.tvDeviceName.setText(device.getDisplayName());
 
             int batteryPct = device.getBattery();
-            binding.tvBatteryPercent.setText(batteryPct + "%");
-
-            // ── Màu icon pin theo mức pin ──
-            int batteryIconColor;
-            int batteryBgColor;
-            if (batteryPct >= 50) {
-                batteryIconColor = ContextCompat.getColor(itemView.getContext(), R.color.agri_primary_green);
-                batteryBgColor   = ContextCompat.getColor(itemView.getContext(), R.color.accent_green_light);
-            } else if (batteryPct >= 20) {
-                batteryIconColor = ContextCompat.getColor(itemView.getContext(), R.color.agri_tertiary_yellow);
-                batteryBgColor   = ContextCompat.getColor(itemView.getContext(), R.color.accent_yellow_light);
+            if (batteryPct < 0) {
+                binding.tvBatteryPercent.setText("--%");
+                int neutralColor = ContextCompat.getColor(itemView.getContext(), R.color.text_secondary);
+                binding.ivBattery.setImageTintList(ColorStateList.valueOf(neutralColor));
+                binding.tvBatteryPercent.setTextColor(neutralColor);
             } else {
-                batteryIconColor = ContextCompat.getColor(itemView.getContext(), R.color.agri_error_red);
-                batteryBgColor   = ContextCompat.getColor(itemView.getContext(), R.color.accent_red_light);
+                binding.tvBatteryPercent.setText(batteryPct + "%");
+                int batteryIconColor;
+                if (batteryPct >= 50) {
+                    batteryIconColor = ContextCompat.getColor(itemView.getContext(), R.color.agri_primary_green);
+                } else if (batteryPct >= 20) {
+                    batteryIconColor = ContextCompat.getColor(itemView.getContext(), R.color.agri_tertiary_yellow);
+                } else {
+                    batteryIconColor = ContextCompat.getColor(itemView.getContext(), R.color.agri_error_red);
+                }
+                binding.ivBattery.setImageTintList(ColorStateList.valueOf(batteryIconColor));
+                binding.tvBatteryPercent.setTextColor(batteryIconColor);
             }
-            binding.ivBattery.setImageTintList(
-                    android.content.res.ColorStateList.valueOf(batteryIconColor));
-            binding.tvBatteryPercent.setTextColor(batteryIconColor);
 
-            // ── Chip trạng thái kết nối ──
             if (device.isActive()) {
                 int activeGreen = ContextCompat.getColor(itemView.getContext(), R.color.agri_primary_green);
-                int activeBg    = ContextCompat.getColor(itemView.getContext(), R.color.accent_green_light);
+                int activeBg = ContextCompat.getColor(itemView.getContext(), R.color.accent_green_light);
 
-                binding.tvStatusText.setText("Đang hoạt động");
+                binding.tvStatusText.setText(isSelected ? "Đang hoạt động • Đang chọn" : "Đang hoạt động");
                 binding.tvStatusText.setTextColor(activeGreen);
-                binding.chipStatusWrapper.setBackgroundTintList(
-                        android.content.res.ColorStateList.valueOf(activeBg));
-                binding.viewChipDot.setBackgroundTintList(
-                        android.content.res.ColorStateList.valueOf(activeGreen));
-                binding.viewStatusDot.setBackgroundResource(R.drawable.ic_dot_indicator);
-                binding.viewStatusDot.getBackground().setTint(activeGreen);
-                binding.ivDeviceIcon.setImageTintList(
-                        android.content.res.ColorStateList.valueOf(activeGreen));
+                binding.chipStatusWrapper.setBackgroundTintList(ColorStateList.valueOf(activeBg));
+                binding.viewChipDot.setBackgroundTintList(ColorStateList.valueOf(activeGreen));
+                binding.ivDeviceIcon.setImageTintList(ColorStateList.valueOf(activeGreen));
                 binding.cardIconBg.setCardBackgroundColor(activeBg);
             } else {
                 int errorRed = ContextCompat.getColor(itemView.getContext(), R.color.agri_error_red);
-                int errorBg  = ContextCompat.getColor(itemView.getContext(), R.color.accent_red_light);
+                int errorBg = ContextCompat.getColor(itemView.getContext(), R.color.accent_red_light);
 
-                binding.tvStatusText.setText("Mất kết nối");
+                binding.tvStatusText.setText(isSelected ? "Ngoại tuyến • Đang chọn" : "Ngoại tuyến");
                 binding.tvStatusText.setTextColor(errorRed);
-                binding.chipStatusWrapper.setBackgroundTintList(
-                        android.content.res.ColorStateList.valueOf(errorBg));
-                binding.viewChipDot.setBackgroundTintList(
-                        android.content.res.ColorStateList.valueOf(errorRed));
-                binding.viewStatusDot.setBackgroundResource(R.drawable.ic_dot_indicator);
-                binding.viewStatusDot.getBackground().setTint(errorRed);
-                binding.ivDeviceIcon.setImageTintList(
-                        android.content.res.ColorStateList.valueOf(errorRed));
+                binding.chipStatusWrapper.setBackgroundTintList(ColorStateList.valueOf(errorBg));
+                binding.viewChipDot.setBackgroundTintList(ColorStateList.valueOf(errorRed));
+                binding.ivDeviceIcon.setImageTintList(ColorStateList.valueOf(errorRed));
                 binding.cardIconBg.setCardBackgroundColor(errorBg);
             }
+
+            if (isSelected) {
+                int strokeWidthPx = (int) (2 * itemView.getResources().getDisplayMetrics().density);
+                binding.getRoot().setStrokeWidth(strokeWidthPx);
+                binding.getRoot().setStrokeColor(ContextCompat.getColor(itemView.getContext(), R.color.agri_primary_green));
+            } else {
+                binding.getRoot().setStrokeWidth(0);
+            }
+
+            binding.getRoot().setOnClickListener(v -> {
+                if (clickListener != null) {
+                    clickListener.onDeviceClick(device);
+                }
+            });
         }
     }
 }

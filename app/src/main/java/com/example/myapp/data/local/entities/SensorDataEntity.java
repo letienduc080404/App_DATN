@@ -7,19 +7,19 @@ import androidx.room.PrimaryKey;
 public class SensorDataEntity {
     @PrimaryKey
     public long timestamp;
-    
-    public double temperature;
-    public double humidity;
-    public double phValue;
-    public double nitrogen;
-    public double phosphorus;
-    public double potassium;
-    public double waterLevel;
-    public double ecValue;
 
-    public SensorDataEntity(long timestamp, double temperature, double humidity, double phValue, 
-                            double nitrogen, double phosphorus, double potassium, 
-                            double waterLevel, double ecValue) {
+    public Double temperature;
+    public Double humidity;
+    public Double phValue;
+    public Double nitrogen;
+    public Double phosphorus;
+    public Double potassium;
+    public Double waterLevel;
+    public Double ecValue;
+
+    public SensorDataEntity(long timestamp, Double temperature, Double humidity, Double phValue,
+                            Double nitrogen, Double phosphorus, Double potassium,
+                            Double waterLevel, Double ecValue) {
         this.timestamp = timestamp;
         this.temperature = temperature;
         this.humidity = humidity;

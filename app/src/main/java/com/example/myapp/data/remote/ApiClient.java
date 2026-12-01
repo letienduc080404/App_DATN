@@ -14,10 +14,12 @@ import okhttp3.Response;
 import retrofit2.Retrofit;
 import retrofit2.converter.gson.GsonConverterFactory;
 import java.io.IOException;
+import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 
 public class ApiClient {
     private static volatile Retrofit retrofit = null;
+    private static volatile String currentBaseUrl = null;
     
     // Sự kiện Auth Error (SingleLiveEvent) để UI có thể observe và chỉ kích hoạt một lần duy nhất khi có lỗi 401 thật
     private static final SingleLiveEvent<Boolean> authErrorEvent = new SingleLiveEvent<>();
@@ -32,28 +34,35 @@ public class ApiClient {
 
     public static synchronized void resetClient() {
         retrofit = null;
+        currentBaseUrl = null;
     }
 
     public static Retrofit getClient(Context context) {
-        if (retrofit == null) {
+        SessionManager sessionManager = SessionManager.getInstance(context);
+        String baseUrl = sessionManager.getServerUrl();
+        if (retrofit == null || !baseUrl.equals(currentBaseUrl)) {
             synchronized (ApiClient.class) {
-                if (retrofit == null) {
-                    SessionManager sessionManager = SessionManager.getInstance(context);
-                    String baseUrl = sessionManager.getServerUrl();
-
-                    // 1. Logic Auth Interceptor
+                baseUrl = sessionManager.getServerUrl();
+                if (retrofit == null || !baseUrl.equals(currentBaseUrl)) {
+                    // 1. Logic Auth & ngrok Header Interceptor
                     Interceptor authInterceptor = chain -> {
                         Request originalRequest = chain.request();
+                        Request.Builder requestBuilder = originalRequest.newBuilder();
+
+                        String host = originalRequest.url().host();
+                        if (host != null && host.toLowerCase(Locale.ROOT).contains("ngrok")) {
+                            requestBuilder.header("ngrok-skip-browser-warning", "true");
+                        }
+
                         String path = originalRequest.url().encodedPath();
 
                         // Bỏ qua xác thực cho các endpoint liên quan đến auth
                         if (path.contains("login") || path.contains("register") || path.contains("forgot-password") || path.contains("noauth")) {
-                            return chain.proceed(originalRequest);
+                            return chain.proceed(requestBuilder.build());
                         }
 
                         // Đính kèm token
                         String token = sessionManager.getToken();
-                        Request.Builder requestBuilder = originalRequest.newBuilder();
                         if (token != null && !token.isEmpty() && !"mock_admin_token".equals(token)) {
                             requestBuilder.header("X-Authorization", "Bearer " + token);
                         }
@@ -90,6 +99,7 @@ public class ApiClient {
                             .client(client)
                             .addConverterFactory(GsonConverterFactory.create())
                             .build();
+                    currentBaseUrl = baseUrl;
                 }
             }
         }

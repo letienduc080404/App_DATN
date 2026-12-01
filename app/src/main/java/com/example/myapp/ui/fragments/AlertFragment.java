@@ -53,8 +53,10 @@ public class AlertFragment extends Fragment {
 
         viewModel.getAlerts().observe(getViewLifecycleOwner(), alerts -> {
             if (alerts != null) {
-                // PERF: ListAdapter.submitList() kích hoạt DiffUtil trên background thread
                 adapter.submitList(alerts);
+                boolean isEmpty = alerts.isEmpty();
+                binding.layoutEmpty.setVisibility(isEmpty ? View.VISIBLE : View.GONE);
+                binding.rvAlerts.setVisibility(isEmpty ? View.GONE : View.VISIBLE);
             }
         });
     }

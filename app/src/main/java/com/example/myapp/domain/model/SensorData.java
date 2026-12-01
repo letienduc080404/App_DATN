@@ -1,21 +1,23 @@
 package com.example.myapp.domain.model;
 
 /**
- * Model chứa các thông số cảm biến nông nghiệp.
+ * Model chứa các thông số cảm biến nông nghiệp (null nếu thiết bị chưa gửi chỉ số đó).
  */
 public class SensorData {
-    private double temperature;  // Nhiệt độ (°C)
-    private double humidity;     // Độ ẩm (%)
-    private double phValue;      // Độ pH
-    private double nitrogen;     // N (Nitơ) - mg/kg
-    private double phosphorus;   // P (Photpho) - mg/kg
-    private double potassium;    // K (Kali) - mg/kg
-    private double waterLevel;   // Mực nước (cm)
-    private double ecValue;      // Độ mặn/Dẫn điện EC (mS/cm)
+    private final long timestamp;
+    private final Double temperature;  // Nhiệt độ (°C)
+    private final Double humidity;     // Độ ẩm (%)
+    private final Double phValue;      // Độ pH
+    private final Double nitrogen;     // N (Nitơ) - mg/kg
+    private final Double phosphorus;   // P (Photpho) - mg/kg
+    private final Double potassium;    // K (Kali) - mg/kg
+    private final Double waterLevel;   // Mực nước (cm)
+    private final Double ecValue;      // Độ mặn/Dẫn điện EC (mS/cm)
 
-    public SensorData(double temperature, double humidity, double phValue, 
-                      double nitrogen, double phosphorus, double potassium, 
-                      double waterLevel, double ecValue) {
+    public SensorData(long timestamp, Double temperature, Double humidity, Double phValue,
+                      Double nitrogen, Double phosphorus, Double potassium,
+                      Double waterLevel, Double ecValue) {
+        this.timestamp = timestamp;
         this.temperature = temperature;
         this.humidity = humidity;
         this.phValue = phValue;
@@ -26,13 +28,19 @@ public class SensorData {
         this.ecValue = ecValue;
     }
 
-    // Getters
-    public double getTemperature() { return temperature; }
-    public double getHumidity() { return humidity; }
-    public double getPhValue() { return phValue; }
-    public double getNitrogen() { return nitrogen; }
-    public double getPhosphorus() { return phosphorus; }
-    public double getPotassium() { return potassium; }
-    public double getWaterLevel() { return waterLevel; }
-    public double getEcValue() { return ecValue; }
+    public SensorData(double temperature, double humidity, double phValue,
+                      double nitrogen, double phosphorus, double potassium,
+                      double waterLevel, double ecValue) {
+        this(0L, temperature, humidity, phValue, nitrogen, phosphorus, potassium, waterLevel, ecValue);
+    }
+
+    public long getTimestamp() { return timestamp; }
+    public Double getTemperature() { return temperature; }
+    public Double getHumidity() { return humidity; }
+    public Double getPhValue() { return phValue; }
+    public Double getNitrogen() { return nitrogen; }
+    public Double getPhosphorus() { return phosphorus; }
+    public Double getPotassium() { return potassium; }
+    public Double getWaterLevel() { return waterLevel; }
+    public Double getEcValue() { return ecValue; }
 }
