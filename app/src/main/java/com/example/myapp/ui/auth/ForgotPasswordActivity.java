@@ -1,6 +1,7 @@
 package com.example.myapp.ui.auth;
 
 import android.os.Bundle;
+import android.util.Patterns;
 import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
@@ -37,12 +38,16 @@ public class ForgotPasswordActivity extends AppCompatActivity {
         // Nút quay lại
         binding.btnBack.setOnClickListener(v -> finish());
 
-        // Nút Gửi mã xác nhận
+        // Nút Gửi liên kết khôi phục
         binding.btnSendCode.setOnClickListener(v -> {
             String email = binding.etEmail.getText().toString().trim();
 
             if (email.isEmpty()) {
                 binding.tilEmail.setError("Vui lòng nhập email");
+                return;
+            }
+            if (!Patterns.EMAIL_ADDRESS.matcher(email).matches()) {
+                binding.tilEmail.setError("Email không đúng định dạng");
                 return;
             }
             binding.tilEmail.setError(null);
@@ -58,14 +63,14 @@ public class ForgotPasswordActivity extends AppCompatActivity {
         // Loading state
         viewModel.isLoading().observe(this, isLoading -> {
             binding.btnSendCode.setEnabled(!isLoading);
-            binding.btnSendCode.setText(isLoading ? "Đang gửi..." : "GỬI MÃ XÁC NHẬN");
+            binding.btnSendCode.setText(isLoading ? "Đang gửi..." : "GỬI LIÊN KẾT KHÔI PHỤC");
         });
 
         // Gửi thành công
         viewModel.getForgotPasswordResult().observe(this, result -> {
             if ("OK".equals(result)) {
                 Toast.makeText(this,
-                        "Mã xác nhận đã được gửi đến email của bạn!",
+                        "Liên kết đặt lại mật khẩu đã được gửi nếu email hợp lệ và máy chủ đã cấu hình Mail.",
                         Toast.LENGTH_LONG).show();
                 finish();
             }

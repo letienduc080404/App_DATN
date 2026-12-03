@@ -15,7 +15,14 @@ import com.google.gson.JsonObject;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+
+import androidx.annotation.Nullable;
 
 import okhttp3.HttpUrl;
 
@@ -39,28 +46,43 @@ public class SessionManager {
     private final SharedPreferences sharedPreferences;
 
     private SessionManager(Context context) {
+        Context appContext = context.getApplicationContext();
         SharedPreferences prefs;
         try {
-            MasterKey masterKey = new MasterKey.Builder(context.getApplicationContext())
-                    .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-                    .build();
-
-            prefs = EncryptedSharedPreferences.create(
-                    context.getApplicationContext(),
-                    PREF_NAME,
-                    masterKey,
-                    EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-                    EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-            );
+            prefs = createEncryptedPrefs(appContext);
         } catch (GeneralSecurityException | IOException e) {
-            // Log chi tiết lỗi ra Logcat thay vì printStackTrace() (không hiển thị trên Logcat API 37)
-            Log.e("SessionManager", "Khởi tạo EncryptedSharedPreferences thất bại, dùng fallback.", e);
-            // Fallback to normal SharedPreferences if encryption fails
-            prefs = context.getApplicationContext().getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
+            Log.e("SessionManager", "Khởi tạo EncryptedSharedPreferences thất bại, thử reset file prefs hỏng.", e);
+            appContext.deleteSharedPreferences(PREF_NAME);
+            try {
+                prefs = createEncryptedPrefs(appContext);
+            } catch (GeneralSecurityException | IOException retryEx) {
+                // Không ghi JWT plaintext xuống đĩa nếu Keystore không khả dụng
+                Log.e("SessionManager", "Không thể tạo EncryptedSharedPreferences sau reset, dùng bộ nhớ tạm.", retryEx);
+                prefs = createInMemoryPreferences();
+            }
         }
         this.sharedPreferences = prefs;
         syncDefaultServerUrlIfChanged();
         migrateLegacyMockSession();
+    }
+
+    private static SharedPreferences createEncryptedPrefs(Context appContext)
+            throws GeneralSecurityException, IOException {
+        MasterKey masterKey = new MasterKey.Builder(appContext)
+                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+                .build();
+
+        return EncryptedSharedPreferences.create(
+                appContext,
+                PREF_NAME,
+                masterKey,
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+        );
+    }
+
+    public static SharedPreferences createInMemoryPreferences() {
+        return new InMemorySharedPreferences();
     }
 
     public static SessionManager getInstance(Context context) {
@@ -108,9 +130,6 @@ public class SessionManager {
     public static String resolveAccountKey(String savedEmail, String jwtToken) {
         if (savedEmail != null && !savedEmail.trim().isEmpty()) {
             return savedEmail.trim().toLowerCase(Locale.ROOT);
-        }
-        if ("mock_admin_token".equals(jwtToken)) {
-            return "mockadmin";
         }
         String subject = extractSubjectFromJwt(jwtToken);
         if (subject != null && !subject.isEmpty()) {
@@ -200,11 +219,7 @@ public class SessionManager {
         }
         String lower = trimmed.toLowerCase(Locale.ROOT);
         if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
-            if (lower.startsWith("127.0.0.1")
-                    || lower.startsWith("10.")
-                    || lower.startsWith("192.168.")
-                    || lower.startsWith("172.")
-                    || lower.startsWith("localhost")) {
+            if (isPrivateLanHost(lower)) {
                 trimmed = "http://" + trimmed;
             } else {
                 trimmed = "https://" + trimmed;
@@ -215,6 +230,33 @@ public class SessionManager {
         }
         HttpUrl parsed = HttpUrl.parse(trimmed);
         return parsed != null ? parsed.toString() : null;
+    }
+
+    private static boolean isPrivateLanHost(String lowerUrlWithoutScheme) {
+        String authority = lowerUrlWithoutScheme.split("/", 2)[0];
+        int atIdx = authority.lastIndexOf('@');
+        if (atIdx >= 0) {
+            authority = authority.substring(atIdx + 1);
+        }
+        int colonIdx = authority.indexOf(':');
+        String host = colonIdx >= 0 ? authority.substring(0, colonIdx) : authority;
+        if ("localhost".equals(host) || "127.0.0.1".equals(host)
+                || host.startsWith("10.") || host.startsWith("192.168.")) {
+            return true;
+        }
+        if (!host.startsWith("172.")) {
+            return false;
+        }
+        String[] parts = host.split("\\.");
+        if (parts.length != 4) {
+            return false;
+        }
+        try {
+            int second = Integer.parseInt(parts[1]);
+            return second >= 16 && second <= 31;
+        } catch (NumberFormatException e) {
+            return false;
+        }
     }
 
     private void syncDefaultServerUrlIfChanged() {
@@ -258,15 +300,14 @@ public class SessionManager {
     }
 
     private void migrateLegacyMockSession() {
+        if ("mock_admin_token".equals(getToken())) {
+            clearSession();
+        }
         if (sharedPreferences.getBoolean(KEY_REAL_SERVER_MIGRATED, false)) {
             return;
         }
-        if ("mock_admin_token".equals(getToken())) {
-            clearSession();
-        } else {
-            // Reset lựa chọn thiết bị cũ một lần để app tự chọn thiết bị có telemetry mới nhất
-            clearActiveDevice();
-        }
+        // Reset lựa chọn thiết bị cũ một lần để app tự chọn thiết bị có telemetry mới nhất
+        clearActiveDevice();
         sharedPreferences.edit()
                 .putBoolean(KEY_REAL_SERVER_MIGRATED, true)
                 .apply();
@@ -345,5 +386,77 @@ public class SessionManager {
             editor.putBoolean(KEY_REAL_SERVER_MIGRATED, true);
         }
         editor.apply();
+    }
+
+    private static final class InMemorySharedPreferences implements SharedPreferences {
+        private final Map<String, Object> store = new ConcurrentHashMap<>();
+
+        @Override public Map<String, ?> getAll() { return new HashMap<>(store); }
+
+        @Nullable @Override
+        public String getString(String key, @Nullable String defValue) {
+            Object v = store.get(key);
+            return v instanceof String ? (String) v : defValue;
+        }
+
+        @Nullable @Override
+        @SuppressWarnings("unchecked")
+        public Set<String> getStringSet(String key, @Nullable Set<String> defValues) {
+            Object v = store.get(key);
+            return v instanceof Set ? new HashSet<>((Set<String>) v) : defValues;
+        }
+
+        @Override public int getInt(String key, int defValue) {
+            Object v = store.get(key);
+            return v instanceof Integer ? (Integer) v : defValue;
+        }
+
+        @Override public long getLong(String key, long defValue) {
+            Object v = store.get(key);
+            return v instanceof Long ? (Long) v : defValue;
+        }
+
+        @Override public float getFloat(String key, float defValue) {
+            Object v = store.get(key);
+            return v instanceof Float ? (Float) v : defValue;
+        }
+
+        @Override public boolean getBoolean(String key, boolean defValue) {
+            Object v = store.get(key);
+            return v instanceof Boolean ? (Boolean) v : defValue;
+        }
+
+        @Override public boolean contains(String key) { return store.containsKey(key); }
+        @Override public Editor edit() { return new InMemoryEditor(); }
+        @Override public void registerOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener l) {}
+        @Override public void unregisterOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener l) {}
+
+        private final class InMemoryEditor implements Editor {
+            private final Map<String, Object> pending = new HashMap<>();
+            private boolean clearRequested = false;
+
+            @Override public Editor putString(String k, @Nullable String v) { pending.put(k, v); return this; }
+            @Override public Editor putStringSet(String k, @Nullable Set<String> v) {
+                pending.put(k, v != null ? new HashSet<>(v) : null);
+                return this;
+            }
+            @Override public Editor putInt(String k, int v) { pending.put(k, v); return this; }
+            @Override public Editor putLong(String k, long v) { pending.put(k, v); return this; }
+            @Override public Editor putFloat(String k, float v) { pending.put(k, v); return this; }
+            @Override public Editor putBoolean(String k, boolean v) { pending.put(k, v); return this; }
+            @Override public Editor remove(String k) { pending.put(k, null); return this; }
+            @Override public Editor clear() { clearRequested = true; pending.clear(); return this; }
+            @Override public void apply() { commit(); }
+
+            @Override
+            public boolean commit() {
+                if (clearRequested) store.clear();
+                for (Map.Entry<String, Object> e : pending.entrySet()) {
+                    if (e.getValue() == null) store.remove(e.getKey());
+                    else store.put(e.getKey(), e.getValue());
+                }
+                return true;
+            }
+        }
     }
 }

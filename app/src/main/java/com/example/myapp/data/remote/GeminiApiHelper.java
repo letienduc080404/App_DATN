@@ -1,0 +1,320 @@
+package com.example.myapp.data.remote;
+
+import com.example.myapp.data.local.entities.SensorDataEntity;
+import com.example.myapp.domain.model.ChatMessage;
+import com.example.myapp.ui.viewmodel.ChatViewModel;
+import com.google.gson.Gson;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+
+import java.io.IOException;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.TimeUnit;
+
+import okhttp3.MediaType;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.RequestBody;
+import okhttp3.Response;
+import okhttp3.ResponseBody;
+
+/**
+ * Helper gọi Google Gemini REST API qua OkHttp với danh sách model fallback.
+ * Thuần JVM (dùng Gson + OkHttp) để có thể unit test độc lập không cần Android Context.
+ */
+public final class GeminiApiHelper {
+
+    public static final String[] DEFAULT_MODELS = new String[]{
+            "gemini-3.8-flash",
+            "gemini-3.5-flash-lite",
+            "gemini-3.1-flash-lite",
+            "gemini-flash-lite-latest",
+            "gemini-3.7-flash",
+            "gemini-3.6-flash",
+            "gemini-3.5-flash",
+            "gemini-flash-latest"
+    };
+
+    public static final String EMPTY_CANDIDATES_ERROR =
+            "AI đã phản hồi nhưng không có nội dung. Vui lòng thử hỏi lại!";
+
+    private static final MediaType JSON_MEDIA_TYPE =
+            MediaType.parse("application/json; charset=utf-8");
+    private static final Gson GSON = new Gson();
+
+    private final OkHttpClient okHttpClient;
+    private final String[] models;
+
+    public static final class GeminiResult {
+        public final boolean success;
+        public final String message;
+        public final String usedModel;
+        public final int attemptCount;
+        public final String technicalError;
+
+        private GeminiResult(
+                boolean success,
+                String message,
+                String usedModel,
+                int attemptCount,
+                String technicalError) {
+            this.success = success;
+            this.message = message;
+            this.usedModel = usedModel;
+            this.attemptCount = attemptCount;
+            this.technicalError = technicalError;
+        }
+
+        public static GeminiResult success(String message, String usedModel, int attemptCount) {
+            return new GeminiResult(true, message, usedModel, attemptCount, null);
+        }
+
+        public static GeminiResult failure(String message, int attemptCount, String technicalError) {
+            return new GeminiResult(false, message, null, attemptCount, technicalError);
+        }
+    }
+
+    public GeminiApiHelper() {
+        this(createDefaultHttpClient(), DEFAULT_MODELS);
+    }
+
+    public GeminiApiHelper(OkHttpClient okHttpClient, String[] models) {
+        this.okHttpClient = okHttpClient != null ? okHttpClient : createDefaultHttpClient();
+        this.models = (models != null && models.length > 0) ? models : DEFAULT_MODELS;
+    }
+
+    private static OkHttpClient createDefaultHttpClient() {
+        return new OkHttpClient.Builder()
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(15, TimeUnit.SECONDS)
+                .writeTimeout(15, TimeUnit.SECONDS)
+                .build();
+    }
+
+    public static String buildEndpointUrl(String modelName) {
+        return "https://generativelanguage.googleapis.com/v1beta/models/" + modelName + ":generateContent";
+    }
+
+    public static JsonArray buildMultiTurnContents(
+            List<ChatMessage> historySnapshot,
+            String currentPrompt,
+            SensorDataEntity sensorData) {
+        JsonArray contents = new JsonArray();
+        List<ChatMessage> recent = ChatViewModel.extractRecentHistoryForPrompt(
+                historySnapshot, ChatViewModel.MAX_MULTI_TURN_MESSAGES);
+
+        for (int i = 0; i < recent.size(); i++) {
+            ChatMessage msg = recent.get(i);
+            String text = msg.getText();
+            // Chỉ gắn ngữ cảnh cảm biến IoT vào tin nhắn cuối cùng trong lịch sử hội thoại
+            boolean isLastMessage = (i == recent.size() - 1);
+            String partText = (msg.isFromUser() && isLastMessage)
+                    ? buildPromptWithIoTContext(text, sensorData)
+                    : text;
+            contents.add(buildContentTurn(msg.isFromUser() ? "user" : "model", partText));
+        }
+
+        if (contents.size() == 0 && currentPrompt != null && !currentPrompt.trim().isEmpty()) {
+            contents.add(buildContentTurn("user", buildPromptWithIoTContext(currentPrompt.trim(), sensorData)));
+        }
+
+        return contents;
+    }
+
+    private static JsonObject buildContentTurn(String role, String text) {
+        JsonObject contentObj = new JsonObject();
+        contentObj.addProperty("role", role);
+        JsonArray parts = new JsonArray();
+        JsonObject partObj = new JsonObject();
+        partObj.addProperty("text", text);
+        parts.add(partObj);
+        contentObj.add("parts", parts);
+        return contentObj;
+    }
+
+    public static String buildPromptWithIoTContext(String userText, SensorDataEntity sensorData) {
+        StringBuilder prompt = new StringBuilder();
+        if (sensorData != null) {
+            prompt.append("=== CẢM BIẾN HIỆN TẠI ===\n");
+            prompt.append("Nhiệt độ: ").append(formatMetric(sensorData.temperature, "°C"))
+                    .append(" | Độ ẩm đất: ").append(formatMetric(sensorData.humidity, "%"))
+                    .append(" | pH: ").append(formatMetric(sensorData.phValue, ""))
+                    .append(" | EC: ").append(formatMetric(sensorData.ecValue, " mS/cm"))
+                    .append(" | NPK: ").append(formatMetric(sensorData.nitrogen, ""))
+                    .append("/").append(formatMetric(sensorData.phosphorus, ""))
+                    .append("/").append(formatMetric(sensorData.potassium, " mg/kg"))
+                    .append(" | Mực nước: ").append(formatMetric(sensorData.waterLevel, " cm"))
+                    .append("\n===\n");
+        } else {
+            prompt.append("[Chưa có dữ liệu cảm biến thực địa]\n");
+        }
+        prompt.append("Câu hỏi: ").append(userText);
+        return prompt.toString();
+    }
+
+    private static String formatMetric(Double value, String unit) {
+        if (value == null) {
+            return "chưa có";
+        }
+        return String.format(Locale.US, "%.1f%s", value, unit);
+    }
+
+    public GeminiResult generateReply(
+            String systemInstruction,
+            List<ChatMessage> historySnapshot,
+            String currentPrompt,
+            SensorDataEntity sensorData,
+            String apiKey) {
+        String requestPayload = buildRequestBody(
+                systemInstruction, historySnapshot, currentPrompt, sensorData);
+
+        String lastErrorMsg = null;
+        String technicalError = null;
+        int attempts = 0;
+
+        for (int i = 0; i < models.length; i++) {
+            String modelName = models[i];
+            attempts++;
+            Request request = new Request.Builder()
+                    .url(buildEndpointUrl(modelName))
+                    .addHeader("Content-Type", "application/json")
+                    .addHeader("X-goog-api-key", apiKey)
+                    .post(RequestBody.create(requestPayload, JSON_MEDIA_TYPE))
+                    .build();
+
+            try (Response response = okHttpClient.newCall(request).execute()) {
+                ResponseBody responseBody = response.body();
+                String responseStr = responseBody != null ? responseBody.string() : "";
+
+                if (response.isSuccessful()) {
+                    String replyText = extractReplyText(responseStr);
+                    if (replyText != null) {
+                        return GeminiResult.success(replyText, modelName, attempts);
+                    }
+                    // HTTP 200 nhưng candidates rỗng -> ngắt vòng lặp ngay, không thử lại 7 model còn lại
+                    lastErrorMsg = EMPTY_CANDIDATES_ERROR;
+                    technicalError = "HTTP " + response.code() + " (" + modelName + ") trả về candidates rỗng.";
+                    break;
+                }
+
+                int code = response.code();
+                technicalError = "HTTP Error (" + modelName + ") " + code + ": " + responseStr;
+                if ((code == 503 || code == 404 || code == 429) && i < models.length - 1) {
+                    continue;
+                }
+
+                lastErrorMsg = formatHttpError(code, responseStr);
+                break;
+            } catch (IOException e) {
+                // Lỗi mạng IOException -> ngắt vòng lặp ngay ở lần đầu tiên
+                technicalError = "IOException (" + modelName + "): " + e.getMessage();
+                lastErrorMsg = "Lỗi kết nối AI: " + (e.getMessage() != null ? e.getMessage() : "Vui lòng kiểm tra mạng.");
+                break;
+            } catch (Exception e) {
+                technicalError = "Lỗi gọi API Gemini (" + modelName + "): " + e.getMessage();
+                lastErrorMsg = "Lỗi kết nối AI: " + (e.getMessage() != null ? e.getMessage() : "Vui lòng kiểm tra mạng.");
+                break;
+            }
+        }
+
+        if (lastErrorMsg == null) {
+            lastErrorMsg = EMPTY_CANDIDATES_ERROR;
+        }
+        return GeminiResult.failure(lastErrorMsg, attempts, technicalError);
+    }
+
+    private static String buildRequestBody(
+            String systemInstruction,
+            List<ChatMessage> historySnapshot,
+            String currentPrompt,
+            SensorDataEntity sensorData) {
+        JsonObject root = new JsonObject();
+
+        JsonObject sysInstructionObj = new JsonObject();
+        JsonArray sysParts = new JsonArray();
+        JsonObject sysPartObj = new JsonObject();
+        sysPartObj.addProperty("text", systemInstruction != null ? systemInstruction : "");
+        sysParts.add(sysPartObj);
+        sysInstructionObj.add("parts", sysParts);
+        root.add("systemInstruction", sysInstructionObj);
+
+        JsonObject generationConfig = new JsonObject();
+        generationConfig.addProperty("temperature", 0.35);
+        root.add("generationConfig", generationConfig);
+
+        root.add("contents", buildMultiTurnContents(historySnapshot, currentPrompt, sensorData));
+        return root.toString();
+    }
+
+    private static String extractReplyText(String responseStr) {
+        if (responseStr == null || responseStr.trim().isEmpty()) {
+            return null;
+        }
+        try {
+            JsonElement parsed = GSON.fromJson(responseStr, JsonElement.class);
+            if (parsed == null || !parsed.isJsonObject()) {
+                return null;
+            }
+            JsonObject jsonResponse = parsed.getAsJsonObject();
+            if (!jsonResponse.has("candidates") || !jsonResponse.get("candidates").isJsonArray()) {
+                return null;
+            }
+            JsonArray candidates = jsonResponse.getAsJsonArray("candidates");
+            if (candidates.size() == 0 || !candidates.get(0).isJsonObject()) {
+                return null;
+            }
+            JsonObject firstCandidate = candidates.get(0).getAsJsonObject();
+            if (!firstCandidate.has("content") || !firstCandidate.get("content").isJsonObject()) {
+                return null;
+            }
+            JsonObject content = firstCandidate.getAsJsonObject("content");
+            if (!content.has("parts") || !content.get("parts").isJsonArray()) {
+                return null;
+            }
+            JsonArray resParts = content.getAsJsonArray("parts");
+            if (resParts.size() == 0 || !resParts.get(0).isJsonObject()) {
+                return null;
+            }
+            JsonObject part0 = resParts.get(0).getAsJsonObject();
+            if (part0.has("text") && !part0.get("text").isJsonNull()) {
+                String text = part0.get("text").getAsString().trim();
+                return text.isEmpty() ? null : text;
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    private static String formatHttpError(int code, String responseStr) {
+        String googleApiErrorMsg = "";
+        try {
+            JsonElement parsed = GSON.fromJson(responseStr, JsonElement.class);
+            if (parsed != null && parsed.isJsonObject()) {
+                JsonObject errJson = parsed.getAsJsonObject();
+                if (errJson.has("error") && errJson.get("error").isJsonObject()) {
+                    JsonObject errObj = errJson.getAsJsonObject("error");
+                    if (errObj.has("message") && !errObj.get("message").isJsonNull()) {
+                        googleApiErrorMsg = errObj.get("message").getAsString();
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+
+        if (!googleApiErrorMsg.trim().isEmpty()) {
+            return "Lỗi kết nối AI (" + code + "): " + googleApiErrorMsg;
+        }
+        if (code == 401) {
+            return "Lỗi xác thực API Key (401). Vui lòng kiểm tra lại Key trên Google AI Studio.";
+        }
+        if (code == 503) {
+            return "Máy chủ Gemini hiện đang quá tải (HTTP 503). Vui lòng bấm gửi lại sau vài giây!";
+        }
+        if (code == 404) {
+            return "Lỗi 404: Endpoint hoặc Model Gemini chưa hỗ trợ.";
+        }
+        return "Lỗi kết nối máy chủ Gemini (" + code + "). Vui lòng thử lại sau.";
+    }
+}

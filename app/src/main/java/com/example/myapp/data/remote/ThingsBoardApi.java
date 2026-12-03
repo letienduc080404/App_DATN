@@ -4,7 +4,9 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 
 import retrofit2.Call;
+import retrofit2.http.Body;
 import retrofit2.http.GET;
+import retrofit2.http.POST;
 import retrofit2.http.Path;
 import retrofit2.http.Query;
 
@@ -66,5 +68,12 @@ public interface ThingsBoardApi {
             @Query("page") int page,
             @Query("sortProperty") String sortProperty,
             @Query("sortOrder") String sortOrder
+    );
+
+    // API gửi lệnh điều khiển One-Way RPC xuống thiết bị IoT trên ThingsBoard
+    @POST("api/plugins/rpc/oneway/{deviceId}")
+    Call<Void> sendOneWayRpc(
+            @Path("deviceId") String deviceId,
+            @Body JsonObject payload
     );
 }

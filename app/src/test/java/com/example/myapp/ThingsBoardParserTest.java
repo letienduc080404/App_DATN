@@ -172,4 +172,24 @@ public class ThingsBoardParserTest {
         );
         assertEquals("User with email already exists!", tbMsg);
     }
+
+    @Test
+    public void extractBattery_ignoresBatteryVoltageAndNonPercentageKeys() {
+        String voltageOnlyRaw = "{"
+                + "\"battery_voltage\":[{\"ts\":1764574948000,\"value\":\"3.85\"}],"
+                + "\"battery_volt\":[{\"ts\":1764574948000,\"value\":\"3.9\"}],"
+                + "\"bat_mv\":[{\"ts\":1764574948000,\"value\":\"3850\"}],"
+                + "\"battery_v\":[{\"ts\":1764574948000,\"value\":\"4.1\"}],"
+                + "\"battery_temp\":[{\"ts\":1764574948000,\"value\":\"31\"}]"
+                + "}";
+        JsonObject voltageOnly = GSON.fromJson(voltageOnlyRaw, JsonObject.class);
+        assertEquals(-1, ThingsBoardParser.extractBattery(voltageOnly, null));
+
+        String voltageAndPercentRaw = "{"
+                + "\"battery_voltage\":[{\"ts\":1764574948000,\"value\":\"4.12\"}],"
+                + "\"battery_percent\":[{\"ts\":1764574948000,\"value\":\"87\"}]"
+                + "}";
+        JsonObject voltageAndPercent = GSON.fromJson(voltageAndPercentRaw, JsonObject.class);
+        assertEquals(87, ThingsBoardParser.extractBattery(voltageAndPercent, null));
+    }
 }

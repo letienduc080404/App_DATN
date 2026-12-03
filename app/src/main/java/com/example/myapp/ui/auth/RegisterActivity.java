@@ -1,10 +1,10 @@
 package com.example.myapp.ui.auth;
 
-import android.content.Intent;
 import android.os.Bundle;
 import android.util.Patterns;
 import android.widget.Toast;
 
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.lifecycle.ViewModelProvider;
 
@@ -97,19 +97,15 @@ public class RegisterActivity extends AppCompatActivity {
             binding.btnRegister.setText(isLoading ? "Đang xử lý..." : "TẠO TÀI KHOẢN");
         });
 
-        // Đăng ký thành công
+        // Hướng dẫn đăng ký khi chờ nối Backend riêng
         viewModel.getRegisterResult().observe(this, result -> {
-            if ("OK".equals(result)) {
-                Toast.makeText(
-                        this,
-                        "Đăng ký thành công! Bạn có thể đăng nhập trên App và Web ThingsBoard.",
-                        Toast.LENGTH_LONG
-                ).show();
-                // Quay về LoginActivity
-                Intent intent = new Intent(this, LoginActivity.class);
-                intent.setFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
-                startActivity(intent);
-                finish();
+            if (AuthViewModel.REGISTER_BACKEND_REQUIRED.equals(result)) {
+                new AlertDialog.Builder(this)
+                        .setTitle("Chưa hỗ trợ tự đăng ký")
+                        .setMessage("Vì lý do bảo mật, tài khoản quản trị không lưu trên ứng dụng. Tính năng tự đăng ký đang chờ kết nối Backend riêng — vui lòng liên hệ quản trị viên ThingsBoard để được cấp tài khoản.")
+                        .setPositiveButton("Quay lại Đăng nhập", (dialog, which) -> finish())
+                        .setNegativeButton("Đóng", null)
+                        .show();
             }
         });
 

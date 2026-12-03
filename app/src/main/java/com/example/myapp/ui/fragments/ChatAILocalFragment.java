@@ -233,7 +233,7 @@ public class ChatAILocalFragment extends Fragment {
                 boolean wasManual = pendingSpeechManual;
                 pendingSpeechText = null;
                 pendingSpeechManual = false;
-                if (isAdded() && (isTtsEnabled || wasManual)) {
+                if (isAdded() && !isHidden() && (isTtsEnabled || wasManual)) {
                     speakOut(queued, wasManual);
                 }
             }
@@ -414,21 +414,39 @@ public class ChatAILocalFragment extends Fragment {
         });
 
         viewModel.getSpeakReplyEvent().observe(getViewLifecycleOwner(), replyText -> {
-            if (replyText != null && !replyText.isEmpty() && isTtsEnabled) {
-                speakOut(replyText);
+            if (replyText != null && !replyText.isEmpty()) {
+                if (isTtsEnabled && !isHidden()) {
+                    speakOut(replyText);
+                }
                 viewModel.resetSpeakReplyEvent();
             }
         });
     }
 
-    @Override
-    public void onResume() {
-        super.onResume();
+    private void onChatTabVisible() {
         if (viewModel != null) {
             viewModel.refreshAccountSessionIfChanged();
         }
         if (!hasVietnameseVoice && !isTtsInitializing && getContext() != null) {
             initTextToSpeech();
+        }
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        if (!isHidden()) {
+            onChatTabVisible();
+        }
+    }
+
+    @Override
+    public void onHiddenChanged(boolean hidden) {
+        super.onHiddenChanged(hidden);
+        if (hidden) {
+            stopSpeaking();
+        } else if (isResumed()) {
+            onChatTabVisible();
         }
     }
 

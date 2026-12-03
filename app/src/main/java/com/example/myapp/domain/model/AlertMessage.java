@@ -1,5 +1,7 @@
 package com.example.myapp.domain.model;
 
+import java.util.Locale;
+
 /**
  * Model chứa thông tin cảnh báo.
  */
@@ -8,6 +10,21 @@ public class AlertMessage {
         DANGER,    // Nguy hiểm (Đỏ)
         WARNING,   // Nhắc nhở (Vàng)
         INFO       // Thông báo (Xanh/Trắng)
+    }
+
+    public static Priority parsePrioritySafe(String rawPriority) {
+        if (rawPriority == null) {
+            return Priority.INFO;
+        }
+        String normalized = rawPriority.trim().toUpperCase(Locale.ROOT);
+        if (normalized.isEmpty()) {
+            return Priority.INFO;
+        }
+        try {
+            return Priority.valueOf(normalized);
+        } catch (IllegalArgumentException e) {
+            return Priority.INFO;
+        }
     }
 
     private String title;

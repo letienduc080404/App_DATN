@@ -16,36 +16,32 @@ import com.example.myapp.data.local.SessionManager;
 import com.example.myapp.data.local.dao.AgriDao;
 import com.example.myapp.data.local.entities.ChatMessageEntity;
 import com.example.myapp.data.local.entities.SensorDataEntity;
+import com.example.myapp.data.remote.GeminiApiHelper;
 import com.example.myapp.data.remote.SingleLiveEvent;
+import com.example.myapp.data.repository.AgriRepositoryImpl;
 import com.example.myapp.domain.model.ChatMessage;
-
-import org.json.JSONArray;
-import org.json.JSONObject;
+import com.example.myapp.domain.repository.AgriRepository;
+import com.example.myapp.domain.repository.DataCallback;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
-
-import okhttp3.MediaType;
-import okhttp3.OkHttpClient;
-import okhttp3.Request;
-import okhttp3.RequestBody;
-import okhttp3.Response;
-import okhttp3.ResponseBody;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * ChatViewModel — Kết nối trực tiếp Google Gemini REST API qua OkHttp,
- * trả lời súc tích theo từng loại cây trồng và lưu lịch sử hội thoại theo từng tài khoản trong Room.
+ * ChatViewModel — Điều phối hội thoại giữa Google Gemini AI, lệnh điều khiển RPC ThingsBoard
+ * và lưu lịch sử hội thoại theo từng tài khoản trong Room.
  */
 public class ChatViewModel extends AndroidViewModel {
 
     private static final String TAG = "ChatViewModel";
     private static final String GEMINI_ERROR_TAG = "GEMINI_ERROR";
-    private static final String THINKING_MARKER = "__THINKING__";
-    private static final int MAX_MULTI_TURN_MESSAGES = 20;
+    private static final String THINKING_MARKER_BASE = "__THINKING__";
+    public static final String THINKING_MARKER_PREFIX = "__THINKING__:";
+    public static final int MAX_MULTI_TURN_MESSAGES = 20;
 
     public static final String WELCOME_MESSAGE =
             "Xin chào! Tôi là trợ lý AI tư vấn kỹ thuật nông nghiệp.\n\n" +
@@ -64,8 +60,6 @@ public class ChatViewModel extends AndroidViewModel {
             "3. Khách quan: Dựa vào dữ liệu cảm biến đính kèm (nếu có), chỉ nêu chỉ số liên quan/bất thường; thiếu số đo thực địa phải nêu ngắn gọn mức tham khảo.\n" +
             "4. Không bịa đặt thông tin kỹ thuật: Chỉ đưa liều phân bón/thuốc BVTV khi đủ thông tin cây và điều kiện; luôn nhắc đối chiếu nhãn thuốc hoặc khuyến cáo địa phương.";
 
-    private static final MediaType JSON_MEDIA_TYPE = MediaType.parse("application/json; charset=utf-8");
-
     private final Object historyLock = new Object();
     private final List<ChatMessage> messageStore = new ArrayList<>();
     private final MutableLiveData<List<ChatMessage>> messages =
@@ -73,12 +67,14 @@ public class ChatViewModel extends AndroidViewModel {
     private final SingleLiveEvent<String> speakReplyEvent = new SingleLiveEvent<>();
 
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
-    private final OkHttpClient okHttpClient;
+    private final GeminiApiHelper geminiApiHelper;
+    private final AgriRepository agriRepository;
+    private final AtomicLong thinkingSequence = new AtomicLong(0);
 
     private final SessionManager sessionManager;
     private final AgriDao agriDao;
     private final LiveData<SensorDataEntity> sensorLiveData;
-    private SensorDataEntity latestSensorData;
+    private volatile SensorDataEntity latestSensorData;
     private final Observer<SensorDataEntity> sensorObserver;
 
     private String currentAccountKey;
@@ -89,14 +85,10 @@ public class ChatViewModel extends AndroidViewModel {
 
         this.sessionManager = SessionManager.getInstance(application);
         this.agriDao = AppDatabase.getDatabase(application).agriDao();
+        this.agriRepository = AgriRepositoryImpl.getInstance(application);
+        this.geminiApiHelper = new GeminiApiHelper();
         this.sensorLiveData = agriDao.getLatestSensorData();
         this.currentAccountKey = sessionManager.getCurrentAccountKey();
-
-        this.okHttpClient = new OkHttpClient.Builder()
-                .connectTimeout(15, TimeUnit.SECONDS)
-                .readTimeout(15, TimeUnit.SECONDS)
-                .writeTimeout(15, TimeUnit.SECONDS)
-                .build();
 
         resetStoreToWelcomeLocked();
         loadAccountHistoryAsync(this.currentAccountKey, this.historyGeneration);
@@ -115,6 +107,58 @@ public class ChatViewModel extends AndroidViewModel {
 
     public void resetSpeakReplyEvent() {
         speakReplyEvent.reset();
+    }
+
+    public static String createThinkingMarker(long sequence) {
+        return THINKING_MARKER_PREFIX + sequence;
+    }
+
+    public static boolean isThinkingMarker(String text) {
+        if (text == null) {
+            return false;
+        }
+        String trimmed = text.trim();
+        return THINKING_MARKER_BASE.equals(trimmed) || trimmed.startsWith(THINKING_MARKER_PREFIX);
+    }
+
+    public static boolean replaceThinkingMarkerInList(
+            List<ChatMessage> targetList,
+            String thinkingMarker,
+            String reply) {
+        if (targetList == null || thinkingMarker == null) {
+            return false;
+        }
+        for (int i = targetList.size() - 1; i >= 0; i--) {
+            ChatMessage item = targetList.get(i);
+            if (item != null && !item.isFromUser() && thinkingMarker.equals(item.getText())) {
+                targetList.set(i, new ChatMessage(reply, false));
+                return true;
+            }
+        }
+        targetList.add(new ChatMessage(reply, false));
+        return false;
+    }
+
+    public static String formatRpcSuccessReply(
+            VoiceRpcCommandParser.VoiceRpcCommand command,
+            String deviceDisplay) {
+        String action = command != null ? command.actionLabel : "Điều khiển thiết bị";
+        if (deviceDisplay != null && !deviceDisplay.trim().isEmpty()) {
+            return "🎙️ Đã thực hiện: " + action + " (" + deviceDisplay.trim() + ").";
+        }
+        return "🎙️ Đã thực hiện: " + action + ".";
+    }
+
+    public static String formatRpcErrorReply(
+            VoiceRpcCommandParser.VoiceRpcCommand command,
+            String errorMessage) {
+        String action = command != null
+                ? command.actionLabel.toLowerCase(Locale.ROOT)
+                : "điều khiển thiết bị";
+        String detail = (errorMessage != null && !errorMessage.trim().isEmpty())
+                ? errorMessage.trim()
+                : "Không thể kết nối thiết bị.";
+        return "⚠️ Không thể " + action + ": " + detail;
     }
 
     /**
@@ -154,8 +198,7 @@ public class ChatViewModel extends AndroidViewModel {
     }
 
     /**
-     * Gửi tin nhắn đến Gemini với ngữ cảnh lịch sử hội thoại theo tài khoản và dữ liệu IoT.
-     * Nếu fromVoice = true, phản hồi của AI sẽ được phát sự kiện đọc thành tiếng (TTS).
+     * Gửi tin nhắn: phân tách lệnh RPC ThingsBoard (bơm/đèn) hoặc gửi tới Gemini AI kèm dữ liệu IoT.
      */
     public void sendMessage(String userText, boolean fromVoice) {
         if (userText == null || userText.trim().isEmpty()) return;
@@ -177,20 +220,32 @@ public class ChatViewModel extends AndroidViewModel {
 
         persistChatMessageAsync(accountSnapshot, trimmedUserText, true, generationSnapshot);
 
-        // Kiểm tra & xử lý Lệnh điều khiển giọng nói (Voice Command)
-        String voiceCommandReply = checkAndExecuteVoiceCommand(trimmedUserText);
-        if (voiceCommandReply != null) {
-            String fullReply = "🎙️ " + voiceCommandReply;
+        // Kiểm tra lệnh điều khiển bơm/đèn (tách biệt với câu hỏi tư vấn nông nghiệp)
+        VoiceRpcCommandParser.VoiceRpcCommand rpcCommand = VoiceRpcCommandParser.parse(trimmedUserText);
+        if (rpcCommand != null) {
+            final String rpcThinkingMarker = createThinkingMarker(thinkingSequence.incrementAndGet());
             synchronized (historyLock) {
                 if (generationSnapshot == historyGeneration && accountSnapshot.equals(currentAccountKey)) {
-                    messageStore.add(new ChatMessage(fullReply, false));
+                    messageStore.add(new ChatMessage(rpcThinkingMarker, false));
                     publishStoreSnapshotLocked();
                 }
             }
-            persistChatMessageAsync(accountSnapshot, fullReply, false, generationSnapshot);
-            if (fromVoice) {
-                speakReplyEvent.postValue(fullReply);
-            }
+            agriRepository.sendDeviceRpc(rpcCommand.method, rpcCommand.state, new DataCallback<String>() {
+                @Override
+                public void onSuccess(String deviceDisplay) {
+                    String fullReply = formatRpcSuccessReply(rpcCommand, deviceDisplay);
+                    replaceThinkingMessageAsync(
+                            rpcThinkingMarker, fullReply, fromVoice, true, accountSnapshot, generationSnapshot);
+                }
+
+                @Override
+                public void onError(String errorMessage) {
+                    Log.w(TAG, "Gửi lệnh RPC thất bại (" + rpcCommand.method + "): " + errorMessage);
+                    String fullReply = formatRpcErrorReply(rpcCommand, errorMessage);
+                    replaceThinkingMessageAsync(
+                            rpcThinkingMarker, fullReply, fromVoice, false, accountSnapshot, generationSnapshot);
+                }
+            });
             return;
         }
 
@@ -211,13 +266,35 @@ public class ChatViewModel extends AndroidViewModel {
             return;
         }
 
+        final String geminiThinkingMarker = createThinkingMarker(thinkingSequence.incrementAndGet());
         synchronized (historyLock) {
-            messageStore.add(new ChatMessage(THINKING_MARKER, false));
-            publishStoreSnapshotLocked();
+            if (generationSnapshot == historyGeneration && accountSnapshot.equals(currentAccountKey)) {
+                messageStore.add(new ChatMessage(geminiThinkingMarker, false));
+                publishStoreSnapshotLocked();
+            }
         }
 
-        executor.execute(() -> callGeminiApiRest(
-                trimmedUserText, historySnapshot, apiKey, fromVoice, accountSnapshot, generationSnapshot));
+        final SensorDataEntity sensorSnapshot = latestSensorData;
+        executor.execute(() -> {
+            GeminiApiHelper.GeminiResult result = geminiApiHelper.generateReply(
+                    SYSTEM_INSTRUCTION,
+                    historySnapshot,
+                    trimmedUserText,
+                    sensorSnapshot,
+                    apiKey
+            );
+            if (!result.success && result.technicalError != null) {
+                Log.e(GEMINI_ERROR_TAG, result.technicalError);
+            }
+            replaceThinkingMessageAsync(
+                    geminiThinkingMarker,
+                    result.message,
+                    fromVoice,
+                    result.success,
+                    accountSnapshot,
+                    generationSnapshot
+            );
+        });
     }
 
     private void loadAccountHistoryAsync(String accountKey, long expectedGeneration) {
@@ -280,13 +357,16 @@ public class ChatViewModel extends AndroidViewModel {
      */
     @NonNull
     public static List<ChatMessage> extractRecentHistoryForPrompt(
-            @NonNull List<ChatMessage> allMessages, int maxMessages) {
+            List<ChatMessage> allMessages, int maxMessages) {
+        if (allMessages == null || allMessages.isEmpty()) {
+            return Collections.emptyList();
+        }
         List<ChatMessage> filtered = new ArrayList<>();
         for (int i = 0; i < allMessages.size(); i++) {
             ChatMessage msg = allMessages.get(i);
             if (msg == null || msg.getText() == null) continue;
             String text = msg.getText().trim();
-            if (text.isEmpty() || THINKING_MARKER.equals(text)) continue;
+            if (text.isEmpty() || isThinkingMarker(text)) continue;
             if (i == 0 && !msg.isFromUser()) continue;
             filtered.add(msg);
         }
@@ -302,244 +382,37 @@ public class ChatViewModel extends AndroidViewModel {
         return new ArrayList<>(filtered.subList(start, filtered.size()));
     }
 
-    private String checkAndExecuteVoiceCommand(String text) {
-        if (text == null) return null;
-        String lower = text.toLowerCase().trim();
-
-        if (lower.contains("bật máy bơm") || lower.contains("mở máy bơm") || lower.contains("tưới nước")) {
-            Log.d(TAG, "Lệnh giọng nói: Bật máy bơm");
-            return "Đã nhận lệnh: Bật máy bơm tưới.";
-        } else if (lower.contains("tắt máy bơm") || lower.contains("khóa máy bơm") || lower.contains("ngừng tưới")) {
-            Log.d(TAG, "Lệnh giọng nói: Tắt máy bơm");
-            return "Đã nhận lệnh: Tắt máy bơm an toàn.";
-        } else if (lower.contains("bật đèn") || lower.contains("mở đèn")) {
-            Log.d(TAG, "Lệnh giọng nói: Bật đèn");
-            return "Đã nhận lệnh: Bật đèn khu vực canh tác.";
-        } else if (lower.contains("tắt đèn") || lower.contains("khóa đèn")) {
-            Log.d(TAG, "Lệnh giọng nói: Tắt đèn");
-            return "Đã nhận lệnh: Tắt đèn khu vực canh tác.";
-        }
-
-        return null;
-    }
-
-    private JSONArray buildMultiTurnContents(List<ChatMessage> historySnapshot, String currentPrompt) {
-        JSONArray contents = new JSONArray();
-        List<ChatMessage> recent = extractRecentHistoryForPrompt(historySnapshot, MAX_MULTI_TURN_MESSAGES);
-
-        for (int i = 0; i < recent.size(); i++) {
-            ChatMessage msg = recent.get(i);
-            String text = msg.getText();
-            try {
-                JSONObject contentObj = new JSONObject();
-                contentObj.put("role", msg.isFromUser() ? "user" : "model");
-
-                JSONArray parts = new JSONArray();
-                JSONObject partObj = new JSONObject();
-                if (msg.isFromUser() && i >= recent.size() - 2) {
-                    partObj.put("text", buildPromptWithIoTContext(text));
-                } else {
-                    partObj.put("text", text);
-                }
-                parts.put(partObj);
-                contentObj.put("parts", parts);
-                contents.put(contentObj);
-            } catch (Exception e) {
-                Log.e(GEMINI_ERROR_TAG, "Lỗi đóng gói tin nhắn lịch sử: " + e.getMessage());
-            }
-        }
-
-        if (contents.length() == 0) {
-            try {
-                JSONObject contentObj = new JSONObject();
-                contentObj.put("role", "user");
-                JSONArray parts = new JSONArray();
-                JSONObject partObj = new JSONObject();
-                partObj.put("text", buildPromptWithIoTContext(currentPrompt));
-                parts.put(partObj);
-                contentObj.put("parts", parts);
-                contents.put(contentObj);
-            } catch (Exception ignored) {
-            }
-        }
-
-        return contents;
-    }
-
-    private void callGeminiApiRest(
-            String currentPrompt,
-            List<ChatMessage> historySnapshot,
-            String apiKey,
-            boolean fromVoice,
-            String accountKey,
-            long expectedGeneration) {
-        String[] models = new String[]{
-                "gemini-3.8-flash",
-                "gemini-3.5-flash-lite",
-                "gemini-3.1-flash-lite",
-                "gemini-flash-lite-latest",
-                "gemini-3.7-flash",
-                "gemini-3.6-flash",
-                "gemini-3.5-flash",
-                "gemini-flash-latest"
-        };
-        String lastErrorMsg = null;
-
-        for (int i = 0; i < models.length; i++) {
-            String modelName = models[i];
-            String url = "https://generativelanguage.googleapis.com/v1beta/models/" + modelName + ":generateContent?key=" + apiKey;
-
-            try {
-                JSONObject jsonBody = new JSONObject();
-
-                JSONObject systemInstruction = new JSONObject();
-                JSONArray sysParts = new JSONArray();
-                JSONObject sysPartObj = new JSONObject();
-                sysPartObj.put("text", SYSTEM_INSTRUCTION);
-                sysParts.put(sysPartObj);
-                systemInstruction.put("parts", sysParts);
-                jsonBody.put("systemInstruction", systemInstruction);
-
-                JSONObject generationConfig = new JSONObject();
-                generationConfig.put("temperature", 0.35);
-                jsonBody.put("generationConfig", generationConfig);
-
-                JSONArray contents = buildMultiTurnContents(historySnapshot, currentPrompt);
-                jsonBody.put("contents", contents);
-
-                RequestBody body = RequestBody.create(jsonBody.toString(), JSON_MEDIA_TYPE);
-
-                Request request = new Request.Builder()
-                        .url(url)
-                        .addHeader("Content-Type", "application/json")
-                        .addHeader("X-goog-api-key", apiKey)
-                        .post(body)
-                        .build();
-
-                try (Response response = okHttpClient.newCall(request).execute()) {
-                    ResponseBody responseBody = response.body();
-                    String responseStr = responseBody != null ? responseBody.string() : "";
-
-                    if (response.isSuccessful()) {
-                        JSONObject jsonResponse = new JSONObject(responseStr);
-                        JSONArray candidates = jsonResponse.optJSONArray("candidates");
-                        if (candidates != null && candidates.length() > 0) {
-                            JSONObject firstCandidate = candidates.getJSONObject(0);
-                            JSONObject content = firstCandidate.optJSONObject("content");
-                            if (content != null) {
-                                JSONArray resParts = content.optJSONArray("parts");
-                                if (resParts != null && resParts.length() > 0) {
-                                    String replyText = resParts.getJSONObject(0).optString("text", "");
-                                    if (!replyText.trim().isEmpty()) {
-                                        replaceThinkingMessageAsync(
-                                                replyText.trim(), fromVoice, true, accountKey, expectedGeneration);
-                                        return;
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        Log.e(GEMINI_ERROR_TAG, "HTTP Error (" + modelName + ") " + response.code() + ": " + responseStr);
-
-                        String googleApiErrorMsg = "";
-                        try {
-                            JSONObject errJson = new JSONObject(responseStr);
-                            if (errJson.has("error")) {
-                                googleApiErrorMsg = errJson.getJSONObject("error").optString("message", "");
-                            }
-                        } catch (Exception ignored) {
-                        }
-
-                        if ((response.code() == 503 || response.code() == 404 || response.code() == 429) && i < models.length - 1) {
-                            Log.w(GEMINI_ERROR_TAG, "Model " + modelName + " bị lỗi (HTTP " + response.code() + "), tự động thử model tiếp theo...");
-                            continue;
-                        }
-
-                        if (!googleApiErrorMsg.trim().isEmpty()) {
-                            lastErrorMsg = "Lỗi kết nối AI (" + response.code() + "): " + googleApiErrorMsg;
-                        } else if (response.code() == 401) {
-                            lastErrorMsg = "Lỗi xác thực API Key (401). Vui lòng kiểm tra lại Key trên Google AI Studio.";
-                        } else if (response.code() == 503) {
-                            lastErrorMsg = "Máy chủ Gemini hiện đang quá tải (HTTP 503). Vui lòng bấm gửi lại sau vài giây!";
-                        } else if (response.code() == 404) {
-                            lastErrorMsg = "Lỗi 404: Endpoint hoặc Model Gemini chưa hỗ trợ.";
-                        } else {
-                            lastErrorMsg = "Lỗi kết nối máy chủ Gemini (" + response.code() + "). Vui lòng thử lại sau.";
-                        }
-                        break;
-                    }
-                }
-            } catch (Exception e) {
-                Log.e(GEMINI_ERROR_TAG, "Lỗi gọi API REST Gemini (" + modelName + "): " + e.getMessage(), e);
-                lastErrorMsg = "Lỗi kết nối AI: " + (e.getMessage() != null ? e.getMessage() : "Vui lòng kiểm tra mạng.");
-            }
-        }
-
-        if (lastErrorMsg == null) {
-            lastErrorMsg = "AI đã phản hồi nhưng không có nội dung. Vui lòng thử hỏi lại!";
-        }
-        replaceThinkingMessageAsync(lastErrorMsg, fromVoice, false, accountKey, expectedGeneration);
-    }
-
-    private String buildPromptWithIoTContext(String userText) {
-        StringBuilder prompt = new StringBuilder();
-
-        if (latestSensorData != null) {
-            prompt.append("=== CẢM BIẾN HIỆN TẠI ===\n");
-            prompt.append("Nhiệt độ: ").append(formatMetric(latestSensorData.temperature, "°C"))
-                    .append(" | Độ ẩm đất: ").append(formatMetric(latestSensorData.humidity, "%"))
-                    .append(" | pH: ").append(formatMetric(latestSensorData.phValue, ""))
-                    .append(" | EC: ").append(formatMetric(latestSensorData.ecValue, " mS/cm"))
-                    .append(" | NPK: ").append(formatMetric(latestSensorData.nitrogen, ""))
-                    .append("/").append(formatMetric(latestSensorData.phosphorus, ""))
-                    .append("/").append(formatMetric(latestSensorData.potassium, " mg/kg"))
-                    .append(" | Mực nước: ").append(formatMetric(latestSensorData.waterLevel, " cm"))
-                    .append("\n===\n");
-        } else {
-            prompt.append("[Chưa có dữ liệu cảm biến thực địa]\n");
-        }
-
-        prompt.append("Câu hỏi: ").append(userText);
-        return prompt.toString();
-    }
-
-    private String formatMetric(Double value, String unit) {
-        if (value == null) {
-            return "chưa có";
-        }
-        return String.format(java.util.Locale.US, "%.1f%s", value, unit);
+    public static String buildGeminiEndpointUrl(String modelName) {
+        return GeminiApiHelper.buildEndpointUrl(modelName);
     }
 
     private void replaceThinkingMessageAsync(
+            String thinkingMarker,
             String reply,
             boolean shouldSpeak,
             boolean persistReply,
             String accountKey,
             long expectedGeneration) {
-        boolean shouldSave = false;
+        boolean shouldSave;
         synchronized (historyLock) {
             if (expectedGeneration != historyGeneration || !accountKey.equals(currentAccountKey)) {
                 return;
             }
-            boolean replaced = false;
-            for (int i = messageStore.size() - 1; i >= 0; i--) {
-                if (!messageStore.get(i).isFromUser() &&
-                        THINKING_MARKER.equals(messageStore.get(i).getText())) {
-                    messageStore.set(i, new ChatMessage(reply, false));
-                    replaced = true;
-                    break;
-                }
-            }
-            if (!replaced) {
-                messageStore.add(new ChatMessage(reply, false));
-            }
+            replaceThinkingMarkerInList(messageStore, thinkingMarker, reply);
             shouldSave = persistReply;
             publishStoreSnapshotLocked();
         }
 
         if (shouldSave) {
-            agriDao.insertChatMessage(
+            Runnable insertTask = () -> agriDao.insertChatMessage(
                     new ChatMessageEntity(accountKey, reply, false, System.currentTimeMillis()));
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                if (!executor.isShutdown()) {
+                    executor.execute(insertTask);
+                }
+            } else {
+                insertTask.run();
+            }
         }
         if (shouldSpeak) {
             speakReplyEvent.postValue(reply);

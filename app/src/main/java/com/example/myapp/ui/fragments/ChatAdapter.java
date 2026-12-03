@@ -10,25 +10,19 @@ import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.DiffUtil;
-import androidx.recyclerview.widget.ListAdapter;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.example.myapp.databinding.ItemChatAiBinding;
 import com.example.myapp.databinding.ItemChatUserBinding;
 import com.example.myapp.domain.model.ChatMessage;
+import com.example.myapp.ui.viewmodel.ChatViewModel;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
 
 /**
- * PERF FIX: Chuyển sang ListAdapter + DiffUtil.
- *
- * Chat có điểm đặc biệt: Tin nhắn CHỈ được thêm vào (append-only),
- * không bao giờ sửa/xóa — DiffUtil sẽ nhận ra điều này và chỉ
- * notify insert cho item cuối, không vẽ lại toàn bộ list.
- *
- * QUAN TRỌNG: ChatAdapter dùng MultiViewType → KHÔNG thể dùng ListAdapter
- * trực tiếp vì ListAdapter chỉ hỗ trợ 1 ViewHolder type trong signature.
- * Giải pháp: Vẫn dùng RecyclerView.Adapter nhưng thay notifyDataSetChanged()
- * bằng DiffUtil.calculateDiff() chạy đúng cách để tính diff thủ công.
- * Cách này tương đương ListAdapter nhưng hỗ trợ được MultiViewType.
+ * Adapter hiển thị hội thoại AI với stable IDs và DiffUtil theo ID duy nhất của từng ChatMessage.
  */
 public class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
 
@@ -37,45 +31,42 @@ public class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     }
 
     private static final int VIEW_TYPE_USER = 1;
-    private static final int VIEW_TYPE_AI   = 2;
+    private static final int VIEW_TYPE_AI = 2;
 
-    private java.util.List<ChatMessage> messages = new java.util.ArrayList<>();
+    private List<ChatMessage> messages = new ArrayList<>();
     private OnAiMessageClickListener aiMessageClickListener;
 
     public ChatAdapter() {
+        setHasStableIds(true);
     }
 
     public ChatAdapter(OnAiMessageClickListener aiMessageClickListener) {
+        this();
         this.aiMessageClickListener = aiMessageClickListener;
     }
 
-    /**
-     * PERF: Thay notifyDataSetChanged() bằng DiffUtil manual để tính diff
-     * chỉ cho item mới thêm vào (append-only pattern của Chat).
-     */
-    public void setMessages(java.util.List<ChatMessage> newMessages) {
+    public void setMessages(List<ChatMessage> newMessages) {
+        List<ChatMessage> updated = newMessages != null ? new ArrayList<>(newMessages) : new ArrayList<>();
         DiffUtil.DiffResult result = DiffUtil.calculateDiff(new DiffUtil.Callback() {
             @Override public int getOldListSize() { return messages.size(); }
-            @Override public int getNewListSize() { return newMessages.size(); }
+            @Override public int getNewListSize() { return updated.size(); }
 
             @Override
             public boolean areItemsTheSame(int oldPos, int newPos) {
-                // Chat append-only: nếu cùng index và cùng sender thì là cùng item
-                ChatMessage oldMsg = messages.get(oldPos);
-                ChatMessage newMsg = newMessages.get(newPos);
-                return oldMsg.isFromUser() == newMsg.isFromUser()
-                        && oldMsg.getText().equals(newMsg.getText());
+                return messages.get(oldPos).getId() == updated.get(newPos).getId();
             }
 
             @Override
             public boolean areContentsTheSame(int oldPos, int newPos) {
-                return messages.get(oldPos).getText()
-                        .equals(newMessages.get(newPos).getText());
+                ChatMessage oldMsg = messages.get(oldPos);
+                ChatMessage newMsg = updated.get(newPos);
+                return oldMsg.isFromUser() == newMsg.isFromUser()
+                        && Objects.equals(oldMsg.getText(), newMsg.getText());
             }
         });
 
-        this.messages = newMessages;
-        result.dispatchUpdatesTo(this); // Chỉ notify đúng các vị trí thay đổi
+        this.messages = updated;
+        result.dispatchUpdatesTo(this);
     }
 
     @Override
@@ -108,34 +99,39 @@ public class ChatAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     }
 
     @Override
-    public int getItemCount() { return messages.size(); }
+    public int getItemCount() {
+        return messages.size();
+    }
 
-    // PERF: setHasStableIds giúp RecyclerView tái sử dụng ViewHolder hiệu quả hơn
-    // khi DiffUtil phát hiện item không thay đổi vị trí.
     @Override
     public long getItemId(int position) {
-        ChatMessage msg = messages.get(position);
-        return (long) msg.getText().hashCode() * 31 + (msg.isFromUser() ? 1 : 0);
+        return messages.get(position).getId();
     }
 
     static class UserViewHolder extends RecyclerView.ViewHolder {
         private final ItemChatUserBinding binding;
+
         UserViewHolder(ItemChatUserBinding binding) {
             super(binding.getRoot());
             this.binding = binding;
         }
-        void bind(ChatMessage message) { binding.tvMessage.setText(message.getText()); }
+
+        void bind(ChatMessage message) {
+            binding.tvMessage.setText(message.getText());
+        }
     }
 
     static class AiViewHolder extends RecyclerView.ViewHolder {
         private final ItemChatAiBinding binding;
+
         AiViewHolder(ItemChatAiBinding binding) {
             super(binding.getRoot());
             this.binding = binding;
         }
+
         void bind(ChatMessage message, OnAiMessageClickListener clickListener) {
-            // Hiển thị “AI đang suy nghĩ...” khi là tin nhắn tạm chờ Gemini trả về
-            if ("__THINKING__".equals(message.getText())) {
+            // Hiển thị “AI đang suy nghĩ...” khi là tin nhắn tạm chờ Gemini/RPC trả về
+            if (ChatViewModel.isThinkingMarker(message.getText())) {
                 binding.tvMessage.setText("… AI đang suy nghĩ");
                 binding.tvMessage.setAlpha(0.6f);
                 binding.layoutActionsAi.setVisibility(View.GONE);

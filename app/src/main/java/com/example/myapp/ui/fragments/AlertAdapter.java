@@ -22,6 +22,12 @@ import com.example.myapp.domain.model.AlertMessage;
  */
 public class AlertAdapter extends ListAdapter<AlertMessage, AlertAdapter.AlertViewHolder> {
 
+    public interface OnAlertClickListener {
+        void onAlertClick(AlertMessage alert);
+    }
+
+    private final OnAlertClickListener clickListener;
+
     // ── DiffUtil Callback: Định nghĩa "hai item có phải là cùng một item không?"
     // và "nội dung của chúng có giống nhau không?"
     private static final DiffUtil.ItemCallback<AlertMessage> DIFF_CALLBACK =
@@ -44,7 +50,12 @@ public class AlertAdapter extends ListAdapter<AlertMessage, AlertAdapter.AlertVi
             };
 
     public AlertAdapter() {
+        this(null);
+    }
+
+    public AlertAdapter(OnAlertClickListener clickListener) {
         super(DIFF_CALLBACK);
+        this.clickListener = clickListener;
     }
 
     @NonNull
@@ -57,7 +68,7 @@ public class AlertAdapter extends ListAdapter<AlertMessage, AlertAdapter.AlertVi
 
     @Override
     public void onBindViewHolder(@NonNull AlertViewHolder holder, int position) {
-        holder.bind(getItem(position)); // ListAdapter dùng getItem() thay vì list.get()
+        holder.bind(getItem(position), clickListener); // ListAdapter dùng getItem() thay vì list.get()
     }
 
     static class AlertViewHolder extends androidx.recyclerview.widget.RecyclerView.ViewHolder {
@@ -68,7 +79,7 @@ public class AlertAdapter extends ListAdapter<AlertMessage, AlertAdapter.AlertVi
             this.binding = binding;
         }
 
-        public void bind(AlertMessage alert) {
+        public void bind(AlertMessage alert, OnAlertClickListener clickListener) {
             binding.tvAlertTitle.setText(alert.getTitle());
             binding.tvAlertContent.setText(alert.getContent());
             binding.tvTimestamp.setText(alert.getTimestamp());
@@ -107,6 +118,17 @@ public class AlertAdapter extends ListAdapter<AlertMessage, AlertAdapter.AlertVi
             binding.btnDetail.setBackgroundTintList(bgTintList);
             binding.btnDetail.setTextColor(iconColor);
             binding.viewPriorityIndicator.setBackgroundColor(iconColor);
+
+            binding.getRoot().setOnClickListener(v -> {
+                if (clickListener != null) {
+                    clickListener.onAlertClick(alert);
+                }
+            });
+            binding.btnDetail.setOnClickListener(v -> {
+                if (clickListener != null) {
+                    clickListener.onAlertClick(alert);
+                }
+            });
         }
     }
 }

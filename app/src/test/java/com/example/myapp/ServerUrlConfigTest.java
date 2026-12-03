@@ -13,10 +13,13 @@ import org.junit.Test;
 public class ServerUrlConfigTest {
 
     @Test
-    public void defaultServerUrl_matchesPublicNgrokUrl() {
-        assertEquals("https://emission-entertain-deprive.ngrok-free.dev/", BuildConfig.SERVER_URL);
-        assertEquals("https://emission-entertain-deprive.ngrok-free.dev/", SessionManager.DEFAULT_SERVER_URL);
-        assertEquals("https://emission-entertain-deprive.ngrok-free.dev/", SessionManager.getDefaultServerUrl());
+    public void defaultServerUrl_matchesBuildConfigServerUrl() {
+        String normalizedConfigured = SessionManager.normalizeServerUrl(BuildConfig.SERVER_URL);
+        String expected = normalizedConfigured != null
+                ? normalizedConfigured
+                : "https://emission-entertain-deprive.ngrok-free.dev/";
+        assertEquals(expected, SessionManager.DEFAULT_SERVER_URL);
+        assertEquals(expected, SessionManager.getDefaultServerUrl());
     }
 
     @Test

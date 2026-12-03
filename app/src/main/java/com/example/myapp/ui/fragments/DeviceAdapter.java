@@ -13,6 +13,7 @@ import com.example.myapp.R;
 import com.example.myapp.databinding.ItemDeviceBinding;
 import com.example.myapp.domain.model.DeviceStatus;
 
+import java.util.List;
 import java.util.Objects;
 
 /**
@@ -57,10 +58,32 @@ public class DeviceAdapter extends ListAdapter<DeviceStatus, DeviceAdapter.Devic
     }
 
     public void setActiveDeviceId(String activeDeviceId) {
-        if (!Objects.equals(this.activeDeviceId, activeDeviceId)) {
-            this.activeDeviceId = activeDeviceId;
-            notifyDataSetChanged();
+        if (Objects.equals(this.activeDeviceId, activeDeviceId)) {
+            return;
         }
+        String previousId = this.activeDeviceId;
+        this.activeDeviceId = activeDeviceId;
+        int oldIndex = findIndexByDeviceId(previousId);
+        int newIndex = findIndexByDeviceId(activeDeviceId);
+        if (oldIndex >= 0) {
+            notifyItemChanged(oldIndex);
+        }
+        if (newIndex >= 0 && newIndex != oldIndex) {
+            notifyItemChanged(newIndex);
+        }
+    }
+
+    private int findIndexByDeviceId(String deviceId) {
+        if (deviceId == null || deviceId.isEmpty()) {
+            return -1;
+        }
+        List<DeviceStatus> items = getCurrentList();
+        for (int i = 0; i < items.size(); i++) {
+            if (deviceId.equals(items.get(i).getDeviceId())) {
+                return i;
+            }
+        }
+        return -1;
     }
 
     @NonNull

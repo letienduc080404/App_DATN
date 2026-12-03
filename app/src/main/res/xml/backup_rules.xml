@@ -6,8 +6,8 @@
    See https://developer.android.com/about/versions/12/backup-restore
 -->
 <full-backup-content>
-    <!--
-   <include domain="sharedpref" path="."/>
-   <exclude domain="sharedpref" path="device.xml"/>
--->
+    <exclude domain="sharedpref" path="agri_secure_prefs.xml" />
+    <exclude domain="database" path="agri_guard_db" />
+    <exclude domain="database" path="agri_guard_db-wal" />
+    <exclude domain="database" path="agri_guard_db-shm" />
 </full-backup-content>

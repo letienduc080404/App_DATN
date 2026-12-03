@@ -1,5 +1,7 @@
 package com.example.myapp.ui.fragments;
 
+import com.example.myapp.ui.viewmodel.ChatViewModel;
+
 /**
  * Chuẩn hóa văn bản phản hồi của AI (loại bỏ markdown, emoji, ký hiệu) để đọc tự nhiên bằng Text-to-Speech.
  */
@@ -15,7 +17,7 @@ public final class SpeechTextSanitizer {
             return "";
         }
         String text = rawText.trim();
-        if (text.isEmpty() || "__THINKING__".equals(text)) {
+        if (text.isEmpty() || ChatViewModel.isThinkingMarker(text)) {
             return "";
         }
 

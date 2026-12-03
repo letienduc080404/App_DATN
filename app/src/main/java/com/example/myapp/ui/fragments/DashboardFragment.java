@@ -55,7 +55,9 @@ public class DashboardFragment extends Fragment {
         observeViewModel();
 
         viewModel.refreshDevices();
-        viewModel.startAutoRefresh(5000);
+        if (!isHidden()) {
+            viewModel.startAutoRefresh(5000);
+        }
 
         binding.tvSubtitleHeader.setOnClickListener(v -> showDevicePickerDialog());
 
@@ -75,7 +77,20 @@ public class DashboardFragment extends Fragment {
     @Override
     public void onResume() {
         super.onResume();
-        if (viewModel != null) {
+        if (viewModel != null && !isHidden()) {
+            viewModel.startAutoRefresh(5000);
+        }
+    }
+
+    @Override
+    public void onHiddenChanged(boolean hidden) {
+        super.onHiddenChanged(hidden);
+        if (viewModel == null) {
+            return;
+        }
+        if (hidden) {
+            viewModel.stopAutoRefresh();
+        } else if (isResumed()) {
             viewModel.startAutoRefresh(5000);
         }
     }
@@ -111,11 +126,11 @@ public class DashboardFragment extends Fragment {
 
     private void observeViewModel() {
         viewModel.isLoading().observe(getViewLifecycleOwner(), isLoading -> {
-            if (isLoading && binding.scrollView.getVisibility() != View.VISIBLE) {
-                binding.progressBar.setVisibility(View.VISIBLE);
+            if (Boolean.TRUE.equals(isLoading) && binding.scrollView.getVisibility() != View.VISIBLE) {
+                binding.layoutLoading.setVisibility(View.VISIBLE);
                 binding.scrollView.setVisibility(View.GONE);
             } else {
-                binding.progressBar.setVisibility(View.GONE);
+                binding.layoutLoading.setVisibility(View.GONE);
                 binding.scrollView.setVisibility(View.VISIBLE);
             }
         });
@@ -145,10 +160,13 @@ public class DashboardFragment extends Fragment {
         viewModel.getErrorMessage().observe(getViewLifecycleOwner(), error -> {
             if (error != null && !error.isEmpty()) {
                 updateStatusChip(false);
-                Snackbar.make(binding.getRoot(), error, Snackbar.LENGTH_LONG)
-                        .setBackgroundTint(ContextCompat.getColor(requireContext(), R.color.agri_tertiary_yellow))
-                        .setTextColor(ContextCompat.getColor(requireContext(), R.color.text_primary))
-                        .show();
+                if (!isHidden() && getContext() != null) {
+                    Snackbar.make(binding.getRoot(), error, Snackbar.LENGTH_LONG)
+                            .setBackgroundTint(ContextCompat.getColor(requireContext(), R.color.agri_tertiary_yellow))
+                            .setTextColor(ContextCompat.getColor(requireContext(), R.color.text_primary))
+                            .show();
+                }
+                viewModel.resetErrorEvent();
             }
         });
     }

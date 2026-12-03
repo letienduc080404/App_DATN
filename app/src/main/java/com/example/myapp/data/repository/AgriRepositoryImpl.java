@@ -14,6 +14,7 @@ import com.example.myapp.data.local.entities.AlertEntity;
 import com.example.myapp.data.local.entities.DeviceEntity;
 import com.example.myapp.data.local.entities.SensorDataEntity;
 import com.example.myapp.data.remote.ApiClient;
+import com.example.myapp.data.remote.SingleLiveEvent;
 import com.example.myapp.data.remote.ThingsBoardApi;
 import com.example.myapp.data.remote.ThingsBoardParser;
 import com.example.myapp.domain.model.AlertMessage;
@@ -25,39 +26,71 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 
 import java.io.IOException;
-import java.text.SimpleDateFormat;
+import java.net.SocketTimeoutException;
 import java.util.ArrayList;
-import java.util.Date;
 import java.util.List;
-import java.util.Locale;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 
 import retrofit2.Response;
+import okhttp3.ResponseBody;
 
 /**
  * Triển khai Single Source of Truth: ThingsBoard API -> Room -> UI.
  */
 public class AgriRepositoryImpl implements AgriRepository {
 
+    public enum DeviceSyncOutcome {
+        SUCCESS_WITH_DEVICES,
+        SUCCESS_EMPTY,
+        NETWORK_ERROR,
+        TIMEOUT,
+        API_ERROR,
+        SKIPPED
+    }
+
+    private static final class DeviceSyncResult {
+        final DeviceSyncOutcome outcome;
+        final int httpCode;
+
+        DeviceSyncResult(DeviceSyncOutcome outcome, int httpCode) {
+            this.outcome = outcome;
+            this.httpCode = httpCode;
+        }
+    }
+
     private static final String TAG = "AgriRepositoryImpl";
     private static volatile AgriRepositoryImpl instance;
 
     private final Context context;
     private final ExecutorService executorService;
+    private volatile Thread executorThread;
     private final AgriDao agriDao;
     private final SessionManager sessionManager;
-    private final MutableLiveData<String> errorEvent = new MutableLiveData<>();
+    private final SingleLiveEvent<String> errorEvent = new SingleLiveEvent<>();
     private final MutableLiveData<String> activeDeviceNameLiveData = new MutableLiveData<>();
     private final MutableLiveData<Boolean> activeDeviceOnlineLiveData = new MutableLiveData<>();
+    private final AtomicLong sessionEpoch = new AtomicLong(0);
+    private final AtomicBoolean isDataSyncRunning = new AtomicBoolean(false);
 
     private static final String ENTITY_TYPE = "DEVICE";
     private static final int MAX_ENRICHED_DEVICES = 20;
 
     private AgriRepositoryImpl(Context context) {
         this.context = context.getApplicationContext();
-        // Dùng SingleThreadExecutor để đồng bộ danh sách thiết bị và telemetry theo đúng thứ tự, tránh race condition
-        this.executorService = Executors.newSingleThreadExecutor();
+        // Dùng SingleThreadExecutor để tuần tự hóa toàn bộ thao tác Room + đồng bộ ThingsBoard
+        this.executorService = Executors.newSingleThreadExecutor(r -> {
+            Thread thread = new Thread(r, "agri-repo-sync");
+            executorThread = thread;
+            return thread;
+        });
         this.agriDao = AppDatabase.getDatabase(context).agriDao();
         this.sessionManager = SessionManager.getInstance(context);
         this.activeDeviceNameLiveData.postValue(sessionManager.getActiveDeviceName());
@@ -85,6 +118,11 @@ public class AgriRepositoryImpl implements AgriRepository {
     }
 
     @Override
+    public void resetErrorEvent() {
+        errorEvent.reset();
+    }
+
+    @Override
     public LiveData<String> getActiveDeviceNameLiveData() {
         return activeDeviceNameLiveData;
     }
@@ -94,21 +132,164 @@ public class AgriRepositoryImpl implements AgriRepository {
         return activeDeviceOnlineLiveData;
     }
 
-    @Override
-    public void clearLocalDataSync() {
-        agriDao.deleteAllSensorData();
-        agriDao.deleteAllAlerts();
-        agriDao.deleteAllDevices();
+    public static boolean isSyncSessionValid(long capturedEpoch, long currentEpoch, String token) {
+        return capturedEpoch == currentEpoch && token != null && !token.trim().isEmpty();
+    }
+
+    public static DeviceSyncOutcome classifyDeviceSyncThrowable(Throwable throwable) {
+        if (throwable instanceof SocketTimeoutException) {
+            return DeviceSyncOutcome.TIMEOUT;
+        }
+        if (throwable instanceof IOException) {
+            return DeviceSyncOutcome.NETWORK_ERROR;
+        }
+        return DeviceSyncOutcome.API_ERROR;
+    }
+
+    public static boolean isDeviceSyncSuccess(DeviceSyncOutcome outcome) {
+        return outcome == DeviceSyncOutcome.SUCCESS_WITH_DEVICES
+                || outcome == DeviceSyncOutcome.SUCCESS_EMPTY;
+    }
+
+    public static boolean shouldClearCachedSensorDataWhenDeviceMissing(DeviceSyncOutcome outcome) {
+        return outcome == DeviceSyncOutcome.SUCCESS_EMPTY;
+    }
+
+    public static String resolveMissingDeviceErrorMessage(DeviceSyncOutcome outcome, int httpCode) {
+        if (outcome == null) {
+            return null;
+        }
+        switch (outcome) {
+            case SUCCESS_EMPTY:
+                return "Tài khoản chưa có thiết bị nào trên ThingsBoard";
+            case TIMEOUT:
+                return "Kết nối máy chủ quá chậm (Timeout)";
+            case NETWORK_ERROR:
+                return "Mất kết nối mạng. Đang hiển thị dữ liệu lưu tạm";
+            case API_ERROR:
+                return "Lỗi API (" + httpCode + "). Đang hiển thị dữ liệu lưu tạm";
+            case SUCCESS_WITH_DEVICES:
+            case SKIPPED:
+            default:
+                return null;
+        }
+    }
+
+    public static void dispatchDeviceSyncError(
+            long capturedEpoch,
+            long currentEpoch,
+            String token,
+            DeviceSyncOutcome outcome,
+            int httpCode,
+            Consumer<String> customErrorConsumer,
+            Consumer<String> defaultErrorConsumer) {
+        if (!isSyncSessionValid(capturedEpoch, currentEpoch, token)) {
+            return;
+        }
+        String errMsg = resolveMissingDeviceErrorMessage(outcome, httpCode);
+        if (errMsg == null) {
+            return;
+        }
+        Consumer<String> target = customErrorConsumer != null ? customErrorConsumer : defaultErrorConsumer;
+        if (target != null) {
+            target.accept(errMsg);
+        }
+    }
+
+    public static boolean tryStartPolledSync(AtomicBoolean isDataSyncRunning, Executor executor, Runnable task) {
+        if (isDataSyncRunning == null || executor == null || task == null) {
+            return false;
+        }
+        if (!isDataSyncRunning.compareAndSet(false, true)) {
+            return false;
+        }
+        try {
+            executor.execute(() -> {
+                try {
+                    task.run();
+                } finally {
+                    isDataSyncRunning.set(false);
+                }
+            });
+            return true;
+        } catch (RuntimeException e) {
+            isDataSyncRunning.set(false);
+            throw e;
+        }
+    }
+
+    private boolean isSessionStale(long capturedEpoch) {
+        return !isSyncSessionValid(capturedEpoch, sessionEpoch.get(), sessionManager.getToken());
+    }
+
+    private <T> T runOnExecutorSync(Callable<T> task, T fallback) {
+        if (Thread.currentThread() == executorThread) {
+            try {
+                return task.call();
+            } catch (Exception e) {
+                Log.e(TAG, "Lỗi thực thi tác vụ đồng bộ trên executor", e);
+                return fallback;
+            }
+        }
+        Future<T> future = executorService.submit(task);
+        try {
+            return future.get();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            Log.w(TAG, "Tác vụ đồng bộ bị gián đoạn", e);
+            return fallback;
+        } catch (ExecutionException e) {
+            Log.e(TAG, "Lỗi khi chạy tác vụ đồng bộ trên executor", e.getCause());
+            return fallback;
+        }
+    }
+
+    private void prepareSessionClear() {
+        sessionEpoch.incrementAndGet();
+        errorEvent.reset();
         activeDeviceNameLiveData.postValue(null);
         activeDeviceOnlineLiveData.postValue(false);
     }
 
     @Override
+    public void clearLocalDataAsync() {
+        prepareSessionClear();
+        executorService.execute(agriDao::clearSessionData);
+    }
+
+    @Override
+    public void clearLocalDataSync() {
+        prepareSessionClear();
+        runOnExecutorSync(() -> {
+            agriDao.clearSessionData();
+            return null;
+        }, null);
+    }
+
+    @Override
     public void syncTenantDevices(Runnable onComplete) {
+        syncTenantDevices(onComplete, null);
+    }
+
+    @Override
+    public void syncTenantDevices(Runnable onComplete, Consumer<String> onError) {
+        final long epoch = sessionEpoch.get();
         executorService.execute(() -> {
-            syncTenantDevicesSync();
-            if (onComplete != null) {
-                onComplete.run();
+            try {
+                DeviceSyncResult devResult = syncTenantDevicesInternal(epoch);
+                dispatchDeviceSyncError(
+                        epoch,
+                        sessionEpoch.get(),
+                        sessionManager.getToken(),
+                        devResult.outcome,
+                        devResult.httpCode,
+                        onError,
+                        errorEvent::postValue
+                );
+            } finally {
+                if (onComplete != null) {
+                    onComplete.run();
+                }
             }
         });
     }
@@ -118,28 +299,42 @@ public class AgriRepositoryImpl implements AgriRepository {
      */
     @Override
     public boolean syncTenantDevicesSync() {
-        String token = sessionManager.getToken();
-        if (token == null || "mock_admin_token".equals(token)) {
-            Log.d(TAG, "Bỏ qua đồng bộ ThingsBoard vì chưa có token thật.");
-            return false;
+        final long epoch = sessionEpoch.get();
+        DeviceSyncResult result = runOnExecutorSync(
+                () -> syncTenantDevicesInternal(epoch),
+                new DeviceSyncResult(DeviceSyncOutcome.SKIPPED, 0)
+        );
+        return isDeviceSyncSuccess(result.outcome);
+    }
+
+    private DeviceSyncResult syncTenantDevicesInternal(long epoch) {
+        if (isSessionStale(epoch)) {
+            Log.d(TAG, "Bỏ qua đồng bộ thiết bị vì phiên đã thay đổi hoặc chưa có token.");
+            return new DeviceSyncResult(DeviceSyncOutcome.SKIPPED, 0);
         }
 
         try {
             ThingsBoardApi api = getThingsBoardApi();
             Response<JsonObject> response = api.getTenantDeviceInfos(50, 0, "createdTime", "DESC").execute();
+            if (isSessionStale(epoch)) {
+                return new DeviceSyncResult(DeviceSyncOutcome.SKIPPED, 0);
+            }
             if (!response.isSuccessful() || response.body() == null) {
                 // Fallback cho ThingsBoard phiên bản cũ không có deviceInfos
                 response = api.getTenantDevices(50, 0).execute();
+                if (isSessionStale(epoch)) {
+                    return new DeviceSyncResult(DeviceSyncOutcome.SKIPPED, 0);
+                }
             }
 
             if (!response.isSuccessful() || response.body() == null) {
                 Log.e(TAG, "Lỗi lấy danh sách thiết bị: HTTP " + response.code());
-                return false;
+                return new DeviceSyncResult(DeviceSyncOutcome.API_ERROR, response.code());
             }
 
             JsonObject body = response.body();
             if (!body.has("data") || !body.get("data").isJsonArray()) {
-                return false;
+                return new DeviceSyncResult(DeviceSyncOutcome.API_ERROR, response.code());
             }
 
             JsonArray dataArr = body.getAsJsonArray("data");
@@ -147,6 +342,10 @@ public class AgriRepositoryImpl implements AgriRepository {
             List<Long> latestTelemetryTsList = new ArrayList<>();
 
             for (int i = 0; i < dataArr.size(); i++) {
+                if (isSessionStale(epoch)) {
+                    return new DeviceSyncResult(DeviceSyncOutcome.SKIPPED, 0);
+                }
+                if (!dataArr.get(i).isJsonObject()) continue;
                 JsonObject devObj = dataArr.get(i).getAsJsonObject();
                 if (!devObj.has("id") || !devObj.get("id").isJsonObject()) continue;
 
@@ -183,22 +382,33 @@ public class AgriRepositoryImpl implements AgriRepository {
                 latestTelemetryTsList.add(latestTs);
             }
 
-            agriDao.deleteAllDevices();
-            for (DeviceEntity d : entities) {
-                agriDao.insertDevice(d);
+            if (isSessionStale(epoch)) {
+                return new DeviceSyncResult(DeviceSyncOutcome.SKIPPED, 0);
             }
+
+            agriDao.replaceAllDevices(entities);
             Log.d(TAG, "Đã đồng bộ " + entities.size() + " thiết bị thật từ ThingsBoard vào Room.");
 
-            updateActiveDeviceSelection(entities, latestTelemetryTsList);
-            syncAlarmsSync();
-            return true;
+            updateActiveDeviceSelection(entities, latestTelemetryTsList, epoch);
+            syncAlarmsSync(epoch);
+            return new DeviceSyncResult(
+                    entities.isEmpty() ? DeviceSyncOutcome.SUCCESS_EMPTY : DeviceSyncOutcome.SUCCESS_WITH_DEVICES,
+                    response.code()
+            );
         } catch (Exception e) {
-            Log.e(TAG, "Lỗi đồng bộ danh sách thiết bị từ ThingsBoard", e);
-            return false;
+            if (isSessionStale(epoch)) {
+                return new DeviceSyncResult(DeviceSyncOutcome.SKIPPED, 0);
+            }
+            DeviceSyncOutcome outcome = classifyDeviceSyncThrowable(e);
+            Log.e(TAG, "Lỗi đồng bộ danh sách thiết bị từ ThingsBoard (" + outcome + ")", e);
+            return new DeviceSyncResult(outcome, 0);
         }
     }
 
-    private void updateActiveDeviceSelection(List<DeviceEntity> entities, List<Long> latestTelemetryTsList) {
+    private void updateActiveDeviceSelection(List<DeviceEntity> entities, List<Long> latestTelemetryTsList, long epoch) {
+        if (isSessionStale(epoch)) {
+            return;
+        }
         if (entities.isEmpty()) {
             sessionManager.clearActiveDevice();
             agriDao.deleteAllSensorData();
@@ -290,61 +500,204 @@ public class AgriRepositoryImpl implements AgriRepository {
         activeDeviceNameLiveData.postValue(displayName);
         activeDeviceOnlineLiveData.postValue(device.isActive());
 
+        final long epoch = sessionEpoch.get();
         executorService.execute(() -> {
+            if (isSessionStale(epoch)) {
+                return;
+            }
             // Xóa dữ liệu cảm biến của thiết bị cũ để tránh hiển thị nhầm
             agriDao.deleteAllSensorData();
-            syncDataSyncInternal(true);
+            syncDataSyncInternal(true, epoch);
+        });
+    }
+
+    @Override
+    public void sendDeviceRpc(String method, boolean state, DataCallback<String> callback) {
+        if (callback == null) {
+            return;
+        }
+        String token = sessionManager.getToken();
+        if (token == null || token.trim().isEmpty()) {
+            callback.onError("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.");
+            return;
+        }
+
+        final long epoch = sessionEpoch.get();
+        executorService.execute(() -> {
+            if (isSessionStale(epoch)) {
+                callback.onError("Phiên đăng nhập đã thay đổi, hủy lệnh điều khiển.");
+                return;
+            }
+            String deviceId = sessionManager.getActiveDeviceId();
+            if (deviceId == null || deviceId.trim().isEmpty()) {
+                DeviceSyncResult devResult = syncTenantDevicesInternal(epoch);
+                if (isSessionStale(epoch)) {
+                    callback.onError("Phiên đăng nhập đã thay đổi, hủy lệnh điều khiển.");
+                    return;
+                }
+                deviceId = sessionManager.getActiveDeviceId();
+                if (!isDeviceSyncSuccess(devResult.outcome) || deviceId == null || deviceId.trim().isEmpty()) {
+                    String errMsg = resolveMissingDeviceErrorMessage(devResult.outcome, devResult.httpCode);
+                    callback.onError(errMsg != null ? errMsg : "Chưa có thiết bị IoT nào được chọn để điều khiển.");
+                    return;
+                }
+            }
+            String deviceName = sessionManager.getActiveDeviceName();
+            executeDeviceRpcSync(getThingsBoardApi(), deviceId, deviceName, method, state, callback);
         });
     }
 
     /**
-     * Đồng bộ dữ liệu (Blocking). Dùng cho WorkManager.
+     * Gọi đồng bộ API One-Way RPC của ThingsBoard (tách static để unit test thuần JVM).
+     */
+    public static void executeDeviceRpcSync(
+            ThingsBoardApi api,
+            String deviceId,
+            String deviceName,
+            String method,
+            boolean state,
+            DataCallback<String> callback) {
+        if (callback == null) {
+            return;
+        }
+        if (api == null || deviceId == null || deviceId.trim().isEmpty()) {
+            callback.onError("Chưa có thiết bị IoT nào được chọn để điều khiển.");
+            return;
+        }
+        if (method == null || method.trim().isEmpty()) {
+            callback.onError("Lệnh điều khiển thiết bị không hợp lệ.");
+            return;
+        }
+
+        JsonObject payload = new JsonObject();
+        payload.addProperty("method", method);
+        payload.addProperty("params", state);
+
+        try {
+            Response<Void> response = api.sendOneWayRpc(deviceId.trim(), payload).execute();
+            if (response.isSuccessful()) {
+                String target = (deviceName != null && !deviceName.trim().isEmpty())
+                        ? deviceName.trim()
+                        : deviceId.trim();
+                callback.onSuccess(target);
+                return;
+            }
+
+            int code = response.code();
+            String rawErr = null;
+            ResponseBody errBody = response.errorBody();
+            if (errBody != null) {
+                try {
+                    rawErr = errBody.string();
+                } catch (IOException ignored) {
+                }
+            }
+
+            String parsedErr = ThingsBoardParser.extractThingsBoardErrorMessage(code, rawErr);
+            if (code == 401) {
+                callback.onError("Phiên đăng nhập hết hạn (401).");
+            } else if (code == 404) {
+                callback.onError("Không tìm thấy thiết bị trên ThingsBoard (404).");
+            } else if (code == 408 || code == 504) {
+                callback.onError("Thiết bị không phản hồi (HTTP " + code + ").");
+            } else if (code == 409) {
+                String defaultOffline = "Thiết bị đang ngoại tuyến hoặc chưa kết nối RPC (HTTP 409).";
+                callback.onError(parsedErr != null && !parsedErr.startsWith("Mã lỗi HTTP")
+                        ? parsedErr + " (HTTP 409)"
+                        : defaultOffline);
+            } else {
+                callback.onError(parsedErr);
+            }
+        } catch (SocketTimeoutException e) {
+            callback.onError("Hết thời gian chờ phản hồi từ máy chủ ThingsBoard (Timeout).");
+        } catch (IOException e) {
+            callback.onError("Mất kết nối mạng, không thể gửi lệnh tới thiết bị.");
+        } catch (Exception e) {
+            callback.onError("Lỗi gửi lệnh điều khiển: "
+                    + (e.getMessage() != null ? e.getMessage() : "Không xác định"));
+        }
+    }
+
+    /**
+     * Đồng bộ dữ liệu (Blocking). Dùng cho WorkManager và đăng nhập.
      */
     public boolean syncDataSync() {
-        return syncDataSyncInternal(false);
+        final long epoch = sessionEpoch.get();
+        return runOnExecutorSync(() -> syncDataSyncInternal(false, epoch), false);
     }
 
     @Override
     public void syncDataFromThingsBoard() {
-        String token = sessionManager.getToken();
-        if (token == null) {
-            Log.d(TAG, "Chưa đăng nhập, bỏ qua đồng bộ ThingsBoard.");
-            return;
-        }
-        if ("mock_admin_token".equals(token)) {
-            Log.d(TAG, "Đang dùng tài khoản Mock Admin, tạo dữ liệu mock.");
-            injectMockAdminData();
-            return;
-        }
-
-        executorService.execute(() -> syncDataSyncInternal(true));
+        syncDataFromThingsBoard(null);
     }
 
-    private boolean syncDataSyncInternal(boolean postUiErrors) {
+    @Override
+    public void syncDataFromThingsBoard(Runnable onComplete) {
         String token = sessionManager.getToken();
-        if (token == null || "mock_admin_token".equals(token)) {
+        if (token == null || token.trim().isEmpty()) {
+            Log.d(TAG, "Chưa đăng nhập, bỏ qua đồng bộ ThingsBoard.");
+            if (onComplete != null) {
+                onComplete.run();
+            }
+            return;
+        }
+
+        final long epoch = sessionEpoch.get();
+        boolean started = tryStartPolledSync(isDataSyncRunning, executorService, () -> {
+            try {
+                syncDataSyncInternal(true, epoch);
+            } finally {
+                if (onComplete != null) {
+                    onComplete.run();
+                }
+            }
+        });
+        if (!started) {
+            Log.d(TAG, "Đồng bộ dữ liệu đang chạy, bỏ qua chu kỳ polling trùng lặp.");
+            if (onComplete != null) {
+                onComplete.run();
+            }
+        }
+    }
+
+    private void reportDeviceSyncFailureIfNeeded(boolean postUiErrors, DeviceSyncResult devResult) {
+        activeDeviceOnlineLiveData.postValue(false);
+        if (postUiErrors) {
+            String errMsg = resolveMissingDeviceErrorMessage(devResult.outcome, devResult.httpCode);
+            if (errMsg != null) {
+                errorEvent.postValue(errMsg);
+            }
+        }
+    }
+
+    private boolean syncDataSyncInternal(boolean postUiErrors, long epoch) {
+        if (isSessionStale(epoch)) {
             return false;
         }
 
         String deviceId = sessionManager.getActiveDeviceId();
         if (deviceId == null || deviceId.isEmpty()) {
-            syncTenantDevicesSync();
-            deviceId = sessionManager.getActiveDeviceId();
-        }
-
-        if (deviceId == null || deviceId.isEmpty()) {
-            agriDao.deleteAllSensorData();
-            activeDeviceOnlineLiveData.postValue(false);
-            if (postUiErrors) {
-                errorEvent.postValue("Tài khoản chưa có thiết bị nào trên ThingsBoard");
+            DeviceSyncResult devResult = syncTenantDevicesInternal(epoch);
+            if (isSessionStale(epoch)) {
+                return false;
             }
-            return false;
+            deviceId = sessionManager.getActiveDeviceId();
+            if (!isDeviceSyncSuccess(devResult.outcome) || deviceId == null || deviceId.isEmpty()) {
+                if (shouldClearCachedSensorDataWhenDeviceMissing(devResult.outcome)) {
+                    agriDao.deleteAllSensorData();
+                }
+                reportDeviceSyncFailureIfNeeded(postUiErrors, devResult);
+                return false;
+            }
         }
 
         ThingsBoardApi api = getThingsBoardApi();
 
         // Cập nhật trạng thái active mới nhất của thiết bị
         JsonArray attrs = fetchAttributesQuietly(api, deviceId);
+        if (isSessionStale(epoch)) {
+            return false;
+        }
         Boolean attrActive = ThingsBoardParser.extractAttributeBoolean(attrs, "active");
         if (attrActive != null) {
             sessionManager.setActiveDeviceActive(attrActive);
@@ -356,26 +709,34 @@ public class AgriRepositoryImpl implements AgriRepository {
         try {
             // Lấy toàn bộ danh sách key trước (nếu có) để đảm bảo ThingsBoard trả đầy đủ mọi key telemetry
             Response<JsonObject> response = fetchTelemetryResponse(api, deviceId);
+            if (isSessionStale(epoch)) {
+                return false;
+            }
             if (response.isSuccessful() && response.body() != null) {
                 JsonObject json = response.body();
                 Log.d(TAG, "Telemetry nhận từ ThingsBoard cho device " + deviceId + ": " + json.keySet());
 
                 SensorDataEntity entity = ThingsBoardParser.parseSensorData(json);
                 if (entity != null) {
-                    agriDao.deleteAllSensorData();
-                    agriDao.insertSensorData(entity);
-                    syncAlarmsAndThresholdAlerts(api, entity);
+                    agriDao.replaceSensorData(entity);
+                    syncAlarmsAndThresholdAlerts(api, entity, epoch);
                     return true;
                 } else {
                     // Thiết bị trên server chưa có dữ liệu telemetry -> xóa cache cũ để không hiện dữ liệu giả/cũ
                     agriDao.deleteAllSensorData();
-                    syncAlarmsSync();
+                    syncAlarmsSync(epoch);
                     return true;
                 }
             } else if (response.code() == 404) {
                 Log.w(TAG, "DeviceId " + deviceId + " không còn tồn tại (404), đồng bộ lại danh sách thiết bị.");
                 sessionManager.clearActiveDevice();
-                syncTenantDevicesSync();
+                DeviceSyncResult devResult = syncTenantDevicesInternal(epoch);
+                if (isSessionStale(epoch)) {
+                    return false;
+                }
+                if (devResult.outcome == DeviceSyncOutcome.SUCCESS_EMPTY || !isDeviceSyncSuccess(devResult.outcome)) {
+                    reportDeviceSyncFailureIfNeeded(postUiErrors, devResult);
+                }
             } else {
                 Log.e(TAG, "Lỗi API ThingsBoard: HTTP " + response.code());
                 activeDeviceOnlineLiveData.postValue(false);
@@ -383,13 +744,19 @@ public class AgriRepositoryImpl implements AgriRepository {
                     errorEvent.postValue("Lỗi API (" + response.code() + "). Đang hiển thị dữ liệu lưu tạm");
                 }
             }
-        } catch (java.net.SocketTimeoutException e) {
+        } catch (SocketTimeoutException e) {
+            if (isSessionStale(epoch)) {
+                return false;
+            }
             Log.w(TAG, "syncDataSync: Timeout khi kết nối ThingsBoard", e);
             activeDeviceOnlineLiveData.postValue(false);
             if (postUiErrors) {
                 errorEvent.postValue("Kết nối máy chủ quá chậm (Timeout)");
             }
         } catch (IOException e) {
+            if (isSessionStale(epoch)) {
+                return false;
+            }
             Log.e(TAG, "syncDataSync: Lỗi kết nối mạng", e);
             activeDeviceOnlineLiveData.postValue(false);
             if (postUiErrors) {
@@ -446,26 +813,24 @@ public class AgriRepositoryImpl implements AgriRepository {
         return null;
     }
 
-    private void syncAlarmsAndThresholdAlerts(ThingsBoardApi api, SensorDataEntity entity) {
+    private void syncAlarmsAndThresholdAlerts(ThingsBoardApi api, SensorDataEntity entity, long epoch) {
         List<AlertEntity> serverAlarms = fetchServerAlarms(api);
-        if (serverAlarms != null) {
-            agriDao.deleteAllAlerts();
-            for (AlertEntity alert : serverAlarms) {
-                agriDao.insertAlert(alert);
-            }
-            if (serverAlarms.isEmpty()) {
-                insertThresholdAlertsIfBreached(entity);
-            }
+        if (isSessionStale(epoch)) {
+            return;
+        }
+        List<AlertEntity> merged = ThresholdAlertEvaluator.mergeAlerts(serverAlarms, entity);
+        if (serverAlarms != null || !merged.isEmpty()) {
+            agriDao.replaceAllAlerts(merged);
         }
     }
 
-    private void syncAlarmsSync() {
+    private void syncAlarmsSync(long epoch) {
         List<AlertEntity> serverAlarms = fetchServerAlarms(getThingsBoardApi());
+        if (isSessionStale(epoch)) {
+            return;
+        }
         if (serverAlarms != null) {
-            agriDao.deleteAllAlerts();
-            for (AlertEntity alert : serverAlarms) {
-                agriDao.insertAlert(alert);
-            }
+            agriDao.replaceAllAlerts(serverAlarms);
         }
     }
 
@@ -479,43 +844,6 @@ public class AgriRepositoryImpl implements AgriRepository {
             Log.w(TAG, "Không thể đồng bộ cảnh báo từ ThingsBoard: " + e.getMessage());
         }
         return null;
-    }
-
-    private void insertThresholdAlertsIfBreached(SensorDataEntity entity) {
-        if (entity == null) return;
-        String currentTimeStr = new SimpleDateFormat(
-                "dd/MM/yyyy HH:mm:ss", Locale.getDefault()
-        ).format(new Date(entity.timestamp > 0 ? entity.timestamp : System.currentTimeMillis()));
-
-        if (entity.waterLevel != null && entity.waterLevel > 0 && entity.waterLevel < 10.0) {
-            agriDao.insertAlert(new AlertEntity(
-                    "Mực nước ruộng thấp nguy hiểm",
-                    "CẢNH BÁO: Mực nước ruộng hiện tại là " + entity.waterLevel + " cm (dưới 10cm). Hãy bật máy bơm!",
-                    "DANGER",
-                    currentTimeStr
-            ));
-        }
-        if (entity.temperature != null && entity.temperature > 35.0) {
-            agriDao.insertAlert(new AlertEntity(
-                    "Nhiệt độ môi trường quá cao",
-                    "CẢNH BÁO: Nhiệt độ hiện tại lên tới " + entity.temperature + " °C. Chú ý tưới làm mát cây trồng.",
-                    "WARNING",
-                    currentTimeStr
-            ));
-        }
-        if (entity.phValue != null && entity.phValue > 0 && (entity.phValue < 5.5 || entity.phValue > 8.0)) {
-            agriDao.insertAlert(new AlertEntity(
-                    "Độ pH đất bất thường",
-                    "CẢNH BÁO: Độ pH đất đo được là " + entity.phValue + ". Cần cải tạo đất thích hợp.",
-                    "WARNING",
-                    currentTimeStr
-            ));
-        }
-    }
-
-    @Override
-    public void getDashboardData(DataCallback<SensorData> callback) {
-        // Dùng LiveData quan sát từ Room (Single Source of Truth)
     }
 
     @Override
@@ -532,18 +860,16 @@ public class AgriRepositoryImpl implements AgriRepository {
     }
 
     @Override
-    public void getAlerts(DataCallback<List<AlertMessage>> callback) {
-        // Dùng LiveData quan sát từ Room
-    }
-
-    @Override
     public LiveData<List<AlertMessage>> getAllAlerts() {
         return Transformations.map(agriDao.getAllAlerts(), entities -> {
             List<AlertMessage> messages = new ArrayList<>();
+            if (entities == null) {
+                return messages;
+            }
             for (AlertEntity entity : entities) {
                 messages.add(new AlertMessage(
                         entity.title, entity.content,
-                        AlertMessage.Priority.valueOf(entity.priority),
+                        AlertMessage.parsePrioritySafe(entity.priority),
                         entity.timestamp
                 ));
             }
@@ -567,56 +893,6 @@ public class AgriRepositoryImpl implements AgriRepository {
                 ));
             }
             return devices;
-        });
-    }
-
-    @Override
-    public void getDevices(DataCallback<List<DeviceStatus>> callback) {
-        // Không còn sử dụng — UI observe getAllDevices() LiveData
-    }
-
-    @Override
-    public void injectMockAdminData() {
-        executorService.execute(() -> {
-            agriDao.deleteAllSensorData();
-            agriDao.deleteAllAlerts();
-            agriDao.deleteAllDevices();
-
-            String currentTimeStr = new SimpleDateFormat(
-                    "dd/MM/yyyy HH:mm:ss", Locale.getDefault()
-            ).format(new Date(System.currentTimeMillis()));
-
-            SensorDataEntity sensorData = new SensorDataEntity(
-                    System.currentTimeMillis(),
-                    35.2, 50.0, 5.5, 80.0, 40.0, 50.0, 8.0, 1.8
-            );
-            agriDao.insertSensorData(sensorData);
-
-            agriDao.insertDevice(new DeviceEntity("mock-1", "Trạm Lúa A - Trung Tâm", "Mock", 95, true, 10.0451, 105.7468));
-            agriDao.insertDevice(new DeviceEntity("mock-2", "Trạm Lúa B - Bờ Bao", "Mock", 42, true, 10.0465, 105.7480));
-            agriDao.insertDevice(new DeviceEntity("mock-3", "Trạm Bơm Tự Động 1", "Mock", 10, false, 10.0440, 105.7450));
-            agriDao.insertDevice(new DeviceEntity("mock-4", "Trạm Đo Đất NPK", "Mock", 78, true, 10.0470, 105.7445));
-
-            agriDao.insertAlert(new AlertEntity(
-                    "Mực nước ruộng A nguy hiểm",
-                    "CẢNH BÁO: Mực nước ruộng A xuống dưới 10cm. Yêu cầu bật trạm bơm ngay!",
-                    "DANGER",
-                    currentTimeStr
-            ));
-            agriDao.insertAlert(new AlertEntity(
-                    "Pin trạm bơm sắp hết",
-                    "Trạm Bơm Tự Động 1 sắp hết pin (10%) và đã mất kết nối.",
-                    "WARNING",
-                    currentTimeStr
-            ));
-            agriDao.insertAlert(new AlertEntity(
-                    "Bón phân định kỳ thành công",
-                    "Đã bón phân NPK định kỳ thành công lúc 08:00 sáng nay.",
-                    "INFO",
-                    currentTimeStr
-            ));
-            activeDeviceNameLiveData.postValue("Trạm Lúa A - Trung Tâm (Mock)");
-            activeDeviceOnlineLiveData.postValue(true);
         });
     }
 }

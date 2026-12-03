@@ -9,7 +9,7 @@ android {
 
     defaultConfig {
         applicationId = "com.example.myapp"
-        minSdk = 26  // Nâng lên API 26 (Android O) — bắt buộc cho Guava MethodHandle (dùng bởi google-genai SDK)
+        minSdk = 26
         targetSdk = 37
         versionCode = 1
         versionName = "1.0"
@@ -94,13 +94,10 @@ dependencies {
     
     // Google Maps
     implementation("com.google.android.gms:play-services-maps:18.2.0")
+}
 
-    // Google Gemini AI SDK cho Android (hỗ trợ Java thông qua các lớp .java.* trong generativeai)
-    // QUAN TRỌNG: 0.9.0 là phiên bản MỚI NHẤT VÀ CUỐI CÙNG của artifact này (released Jul 2024).
-    // Google đã ngừng phát triển artifact này — KHÔNG có phiên bản 1.0.0 trên Maven.
-    // Lỗi MissingFieldException được xử lý bằng cách bắt exception thủ công trong onFailure().
-    implementation("com.google.ai.client.generativeai:generativeai:0.9.0")
-    
-    // Guava ListenableFuture — cần thiết cho GenerativeModelFutures đối với Java
-    implementation("com.google.guava:guava:33.3.0-android")
+java {
+    toolchain {
+        languageVersion.set(JavaLanguageVersion.of(21))
+    }
 }

@@ -7,6 +7,7 @@ import androidx.annotation.NonNull;
 import androidx.work.Worker;
 import androidx.work.WorkerParameters;
 
+import com.example.myapp.data.local.SessionManager;
 import com.example.myapp.data.repository.AgriRepositoryImpl;
 
 public class SyncWorker extends Worker {
@@ -19,9 +20,19 @@ public class SyncWorker extends Worker {
         repository = AgriRepositoryImpl.getInstance(context);
     }
 
+    public static boolean shouldSkipBackgroundSync(boolean isLoggedIn, String token) {
+        return !isLoggedIn || token == null || token.trim().isEmpty();
+    }
+
     @NonNull
     @Override
     public Result doWork() {
+        SessionManager sessionManager = SessionManager.getInstance(getApplicationContext());
+        if (shouldSkipBackgroundSync(sessionManager.isLoggedIn(), sessionManager.getToken())) {
+            Log.d(TAG, "Chưa đăng nhập hoặc thiếu token, bỏ qua đồng bộ ngầm.");
+            return Result.success();
+        }
+
         Log.d(TAG, "Bắt đầu tiến trình đồng bộ ngầm...");
 
         try {

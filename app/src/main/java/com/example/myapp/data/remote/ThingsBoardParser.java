@@ -50,7 +50,8 @@ public final class ThingsBoardParser {
     private static final String[] EC_PREFIXES = {"soil_ec", "ec_", "conductivity"};
 
     private static final String[] BATTERY_KEYS = {
-            "battery", "battery_percent", "battery_level", "batterylevel", "bat", "batt", "pin"
+            "battery", "battery_percent", "battery_percentage", "battery_level", "batterylevel",
+            "battery_pct", "bat_percent", "bat_level", "bat", "batt", "pin"
     };
     private static final String[] BATTERY_PREFIXES = {"battery", "bat_"};
 
@@ -194,7 +195,23 @@ public final class ThingsBoardParser {
     }
 
     public static int extractBattery(JsonObject telemetryJson, JsonArray attributes) {
-        Double val = extractTelemetryMetric(telemetryJson, BATTERY_KEYS, BATTERY_PREFIXES);
+        Double val = extractTelemetryDouble(telemetryJson, BATTERY_KEYS);
+        if (val == null && telemetryJson != null) {
+            for (String prefix : BATTERY_PREFIXES) {
+                for (String key : telemetryJson.keySet()) {
+                    if (key.toLowerCase(Locale.ROOT).startsWith(prefix)
+                            && !isNonPercentageBatteryKey(key)) {
+                        val = extractTelemetryValueByKey(telemetryJson, key);
+                        if (val != null) {
+                            break;
+                        }
+                    }
+                }
+                if (val != null) {
+                    break;
+                }
+            }
+        }
         if (val == null) {
             val = extractAttributeDouble(attributes, BATTERY_KEYS);
         }
@@ -203,6 +220,20 @@ public final class ThingsBoardParser {
         }
         int rounded = (int) Math.round(val);
         return Math.max(0, Math.min(100, rounded));
+    }
+
+    private static boolean isNonPercentageBatteryKey(String key) {
+        String lower = key.toLowerCase(Locale.ROOT);
+        return lower.contains("volt")
+                || lower.endsWith("_v")
+                || lower.endsWith("_mv")
+                || lower.contains("_mv_")
+                || lower.contains("curr")
+                || lower.endsWith("_ma")
+                || lower.endsWith("_a")
+                || lower.contains("temp")
+                || lower.contains("status")
+                || lower.contains("health");
     }
 
     public static double extractLatitude(JsonObject telemetryJson, JsonArray attributes) {

@@ -9,6 +9,8 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Toast;
 
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
@@ -45,11 +47,25 @@ public class DeviceMapFragment extends Fragment implements OnMapReadyCallback {
     private DeviceMapViewModel viewModel;
     private DeviceAdapter adapter;
     private GoogleMap mMap;
+    private boolean hasRequestedLocationPermission = false;
 
     private final Map<String, Marker> markerCache = new HashMap<>();
 
     private static final double BASE_LAT = 10.0451;
     private static final double BASE_LNG = 105.7468;
+
+    private final ActivityResultLauncher<String> locationPermissionLauncher =
+            registerForActivityResult(new ActivityResultContracts.RequestPermission(), isGranted -> {
+                if (isGranted) {
+                    enableMyLocationIfPermitted();
+                } else if (getContext() != null) {
+                    Toast.makeText(
+                            getContext(),
+                            "Chưa cấp quyền vị trí nên bản đồ sẽ không hiển thị vị trí của bạn.",
+                            Toast.LENGTH_SHORT
+                    ).show();
+                }
+            });
 
     @Nullable
     @Override
@@ -63,15 +79,7 @@ public class DeviceMapFragment extends Fragment implements OnMapReadyCallback {
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
 
-        adapter = new DeviceAdapter(device -> {
-            viewModel.selectDevice(device);
-            adapter.setActiveDeviceId(device.getDeviceId());
-            if (mMap != null && (device.getLatitude() != 0.0 || device.getLongitude() != 0.0)) {
-                mMap.animateCamera(CameraUpdateFactory.newLatLngZoom(
-                        new LatLng(device.getLatitude(), device.getLongitude()), 16f));
-            }
-            Toast.makeText(requireContext(), "Đang theo dõi: " + device.getDisplayName(), Toast.LENGTH_SHORT).show();
-        });
+        adapter = new DeviceAdapter(this::selectDeviceFromUi);
         adapter.setActiveDeviceId(SessionManager.getInstance(requireContext()).getActiveDeviceId());
 
         binding.rvDevices.setLayoutManager(new LinearLayoutManager(getContext()));
@@ -100,15 +108,23 @@ public class DeviceMapFragment extends Fragment implements OnMapReadyCallback {
     @Override
     public void onMapReady(@NonNull GoogleMap googleMap) {
         mMap = googleMap;
+        enableMyLocationIfPermitted();
 
-        if (ContextCompat.checkSelfPermission(requireContext(), Manifest.permission.ACCESS_FINE_LOCATION)
-                == PackageManager.PERMISSION_GRANTED) {
-            try {
-                mMap.setMyLocationEnabled(true);
-            } catch (SecurityException e) {
-                Log.e(TAG, "SecurityException khi bật My Location dù đã kiểm tra quyền", e);
+        mMap.setOnMarkerClickListener(marker -> {
+            Object tag = marker.getTag();
+            if (tag instanceof DeviceStatus) {
+                selectDeviceFromUi((DeviceStatus) tag);
             }
-        }
+            marker.showInfoWindow();
+            return true;
+        });
+
+        mMap.setOnInfoWindowClickListener(marker -> {
+            Object tag = marker.getTag();
+            if (tag instanceof DeviceStatus) {
+                selectDeviceFromUi((DeviceStatus) tag);
+            }
+        });
 
         mMap.moveCamera(CameraUpdateFactory.newLatLngZoom(new LatLng(BASE_LAT, BASE_LNG), 15f));
 
@@ -118,11 +134,49 @@ public class DeviceMapFragment extends Fragment implements OnMapReadyCallback {
         }
     }
 
+    @Override
+    public void onHiddenChanged(boolean hidden) {
+        super.onHiddenChanged(hidden);
+        if (!hidden && mMap != null) {
+            enableMyLocationIfPermitted();
+        }
+    }
+
+    private void enableMyLocationIfPermitted() {
+        if (mMap == null || getContext() == null) {
+            return;
+        }
+        if (ContextCompat.checkSelfPermission(requireContext(), Manifest.permission.ACCESS_FINE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED) {
+            try {
+                mMap.setMyLocationEnabled(true);
+            } catch (SecurityException e) {
+                Log.e(TAG, "SecurityException khi bật My Location dù đã kiểm tra quyền", e);
+            }
+        } else if (!hasRequestedLocationPermission && !isHidden()) {
+            hasRequestedLocationPermission = true;
+            locationPermissionLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION);
+        }
+    }
+
+    private void selectDeviceFromUi(@NonNull DeviceStatus device) {
+        viewModel.selectDevice(device);
+        adapter.setActiveDeviceId(device.getDeviceId());
+        if (mMap != null && (device.getLatitude() != 0.0 || device.getLongitude() != 0.0)) {
+            mMap.animateCamera(CameraUpdateFactory.newLatLngZoom(
+                    new LatLng(device.getLatitude(), device.getLongitude()), 16f));
+        }
+        if (getContext() != null) {
+            Toast.makeText(getContext(), "Đang theo dõi: " + device.getDisplayName(), Toast.LENGTH_SHORT).show();
+        }
+    }
+
     private void observeDeviceListAndSelection() {
         viewModel.isLoading().observe(getViewLifecycleOwner(), isLoading -> {
             if (binding == null) return;
-            binding.progressBar.setVisibility(isLoading ? View.VISIBLE : View.GONE);
-            binding.rvDevices.setVisibility(isLoading ? View.INVISIBLE : View.VISIBLE);
+            boolean loading = Boolean.TRUE.equals(isLoading);
+            binding.progressBar.setVisibility(loading ? View.VISIBLE : View.GONE);
+            binding.rvDevices.setVisibility((loading && adapter.getItemCount() == 0) ? View.INVISIBLE : View.VISIBLE);
         });
 
         viewModel.getActiveDeviceName().observe(getViewLifecycleOwner(), name -> {
@@ -138,6 +192,12 @@ public class DeviceMapFragment extends Fragment implements OnMapReadyCallback {
                 adapter.setActiveDeviceId(SessionManager.getInstance(requireContext()).getActiveDeviceId());
                 adapter.submitList(devices);
                 updateMapMarkersIncremental(devices);
+            }
+        });
+
+        viewModel.getErrorMessage().observe(getViewLifecycleOwner(), error -> {
+            if (!isHidden() && error != null && !error.isEmpty() && getContext() != null) {
+                Toast.makeText(getContext(), error, Toast.LENGTH_LONG).show();
             }
         });
     }
@@ -175,6 +235,7 @@ public class DeviceMapFragment extends Fragment implements OnMapReadyCallback {
                 existingMarker.setTitle(device.getDisplayName());
                 existingMarker.setIcon(BitmapDescriptorFactory.defaultMarker(markerColor));
                 existingMarker.setSnippet(snippet);
+                existingMarker.setTag(device);
             } else {
                 Marker newMarker = mMap.addMarker(new MarkerOptions()
                         .position(position)
@@ -182,6 +243,7 @@ public class DeviceMapFragment extends Fragment implements OnMapReadyCallback {
                         .snippet(snippet)
                         .icon(BitmapDescriptorFactory.defaultMarker(markerColor)));
                 if (newMarker != null) {
+                    newMarker.setTag(device);
                     markerCache.put(markerKey, newMarker);
                 }
             }

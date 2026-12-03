@@ -3,6 +3,7 @@ package com.example.myapp;
 import android.content.Intent;
 import android.os.Bundle;
 
+import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentManager;
@@ -25,16 +26,22 @@ import androidx.work.NetworkType;
 import androidx.work.PeriodicWorkRequest;
 import androidx.work.WorkManager;
 
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import com.example.myapp.data.worker.SyncWorker;
 
 public class MainActivity extends AppCompatActivity {
 
+    private static final String KEY_SELECTED_TAB_ID = "selected_tab_id";
+    private static final String TAG_DASHBOARD = "tab_dashboard";
+    private static final String TAG_DEVICES = "tab_devices";
+    private static final String TAG_AI_CHAT = "tab_ai_chat";
+    private static final String TAG_ALERTS = "tab_alerts";
+    private static final String[] TAB_TAGS = {TAG_DASHBOARD, TAG_DEVICES, TAG_AI_CHAT, TAG_ALERTS};
+
     private ActivityMainBinding binding;
     private SessionManager sessionManager;
+    private int selectedTabId = R.id.nav_dashboard;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -57,31 +64,27 @@ public class MainActivity extends AppCompatActivity {
                 binding.bottomNavigation
         );
 
-        // Hiển thị Fragment mặc định (Dashboard) khi lần đầu chạy app
-        if (savedInstanceState == null) {
-            replaceFragment(new DashboardFragment());
+        // Khôi phục tab đang chọn khi xoay màn hình hoặc khởi tạo lần đầu với Dashboard
+        selectedTabId = savedInstanceState != null
+                ? savedInstanceState.getInt(KEY_SELECTED_TAB_ID, R.id.nav_dashboard)
+                : R.id.nav_dashboard;
+        if (resolveTagForTab(selectedTabId) == null) {
+            selectedTabId = R.id.nav_dashboard;
         }
+        switchTab(selectedTabId);
 
         // Lên lịch đồng bộ ngầm định kỳ (15 phút/lần)
         setupBackgroundSync();
 
-        // Thiết lập sự kiện chọn item trên BottomNavigationView
+        // Đồng bộ trạng thái menu trước khi gắn listener để tránh kích hoạt lại khi khôi phục
+        binding.bottomNavigation.setSelectedItemId(selectedTabId);
         binding.bottomNavigation.setOnItemSelectedListener(item -> {
             int itemId = item.getItemId();
-            if (itemId == R.id.nav_dashboard) {
-                replaceFragment(new DashboardFragment());
-                return true;
-            } else if (itemId == R.id.nav_devices) {
-                replaceFragment(new DeviceMapFragment());
-                return true;
-            } else if (itemId == R.id.nav_ai_chat) {
-                replaceFragment(new ChatAILocalFragment());
-                return true;
-            } else if (itemId == R.id.nav_alerts) {
-                replaceFragment(new AlertFragment());
-                return true;
+            if (resolveTagForTab(itemId) == null) {
+                return false;
             }
-            return false;
+            switchTab(itemId);
+            return true;
         });
 
         // Observe sự kiện Token hết hạn (401) từ ApiClient
@@ -92,14 +95,69 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
+    @Override
+    protected void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putInt(KEY_SELECTED_TAB_ID, selectedTabId);
+    }
+
     /**
-     * Hàm dùng để thay thế Fragment hiện tại trong container
+     * Chuyển tab bằng show()/hide() và tag cố định để giữ nguyên trạng thái & request đang chạy.
      */
-    private void replaceFragment(Fragment fragment) {
+    private void switchTab(int tabId) {
+        String targetTag = resolveTagForTab(tabId);
+        if (targetTag == null) {
+            return;
+        }
         FragmentManager fragmentManager = getSupportFragmentManager();
+        if (fragmentManager.isStateSaved()) {
+            return;
+        }
+        // Hoàn tất các transaction đang chờ để tránh thêm trùng Fragment hoặc bỏ sót hide() khi bấm tab nhanh
+        fragmentManager.executePendingTransactions();
+        selectedTabId = tabId;
+
         FragmentTransaction transaction = fragmentManager.beginTransaction();
-        transaction.replace(R.id.fragment_container, fragment);
-        transaction.commit();
+        boolean hasChanges = false;
+
+        for (String tag : TAB_TAGS) {
+            if (!tag.equals(targetTag)) {
+                Fragment other = fragmentManager.findFragmentByTag(tag);
+                if (other != null && !other.isHidden()) {
+                    transaction.hide(other);
+                    hasChanges = true;
+                }
+            }
+        }
+
+        Fragment target = fragmentManager.findFragmentByTag(targetTag);
+        if (target == null) {
+            target = createFragmentForTab(tabId);
+            transaction.add(R.id.fragment_container, target, targetTag);
+            hasChanges = true;
+        } else if (target.isHidden()) {
+            transaction.show(target);
+            hasChanges = true;
+        }
+
+        if (hasChanges) {
+            transaction.commit();
+        }
+    }
+
+    private static String resolveTagForTab(int tabId) {
+        if (tabId == R.id.nav_dashboard) return TAG_DASHBOARD;
+        if (tabId == R.id.nav_devices) return TAG_DEVICES;
+        if (tabId == R.id.nav_ai_chat) return TAG_AI_CHAT;
+        if (tabId == R.id.nav_alerts) return TAG_ALERTS;
+        return null;
+    }
+
+    private static Fragment createFragmentForTab(int tabId) {
+        if (tabId == R.id.nav_devices) return new DeviceMapFragment();
+        if (tabId == R.id.nav_ai_chat) return new ChatAILocalFragment();
+        if (tabId == R.id.nav_alerts) return new AlertFragment();
+        return new DashboardFragment();
     }
 
     /**
@@ -133,10 +191,7 @@ public class MainActivity extends AppCompatActivity {
         sessionManager.clearSession();
 
         // 2. Chỉ xóa cache cảm biến/cảnh báo/thiết bị của phiên cũ; giữ nguyên lịch sử Chat AI theo từng tài khoản
-        ExecutorService executor = Executors.newSingleThreadExecutor();
-        executor.execute(() ->
-                AgriRepositoryImpl.getInstance(getApplicationContext()).clearLocalDataSync()
-        );
+        AgriRepositoryImpl.getInstance(getApplicationContext()).clearLocalDataAsync();
 
         // 3. Hủy WorkManager sync
         WorkManager.getInstance(this).cancelUniqueWork("AgriSyncWork");

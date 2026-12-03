@@ -61,10 +61,13 @@ public class DashboardViewModel extends AndroidViewModel {
         return repository.getErrorEvent();
     }
 
+    public void resetErrorEvent() {
+        repository.resetErrorEvent();
+    }
+
     public void refreshData() {
         isLoading.postValue(true);
-        repository.syncDataFromThingsBoard();
-        refreshHandler.postDelayed(() -> isLoading.postValue(false), 1000);
+        repository.syncDataFromThingsBoard(() -> isLoading.postValue(false));
     }
 
     public void refreshDevices() {

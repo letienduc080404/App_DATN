@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">MyApp</string>
+    <string name="app_name">AgriGuard</string>
     <!-- Alert priority labels -->
     <string name="priority_danger">⚠ NGUY HIỂM</string>
     <string name="priority_warning">⚡ CẢNH BÁO</string>

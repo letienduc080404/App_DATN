@@ -38,7 +38,7 @@ public class ChatHistoryAndPromptTest {
 
     @Test
     public void resolveAccountKey_handlesMockAdminAndInvalidTokensSafely() {
-        assertEquals("mockadmin", SessionManager.resolveAccountKey(null, "mock_admin_token"));
+        assertEquals("guest", SessionManager.resolveAccountKey(null, "mock_admin_token"));
         assertEquals("guest", SessionManager.resolveAccountKey(null, "not-a-jwt"));
         assertNull(SessionManager.extractSubjectFromJwt("invalid"));
     }

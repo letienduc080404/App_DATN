@@ -7,6 +7,7 @@ import androidx.lifecycle.AndroidViewModel;
 import androidx.lifecycle.LiveData;
 import androidx.lifecycle.MutableLiveData;
 
+import com.example.myapp.data.remote.SingleLiveEvent;
 import com.example.myapp.data.repository.AgriRepositoryImpl;
 import com.example.myapp.domain.model.DeviceStatus;
 import com.example.myapp.domain.repository.AgriRepository;
@@ -19,6 +20,7 @@ public class DeviceMapViewModel extends AndroidViewModel {
     private final LiveData<List<DeviceStatus>> devices;
     private final LiveData<String> activeDeviceName;
     private final MutableLiveData<Boolean> isLoading = new MutableLiveData<>(false);
+    private final SingleLiveEvent<String> errorMessage = new SingleLiveEvent<>();
 
     public DeviceMapViewModel(@NonNull Application application) {
         super(application);
@@ -39,8 +41,16 @@ public class DeviceMapViewModel extends AndroidViewModel {
         return isLoading;
     }
 
+    public LiveData<String> getErrorMessage() {
+        return errorMessage;
+    }
+
     public void refreshDevices() {
-        repository.syncTenantDevices(null);
+        isLoading.postValue(true);
+        repository.syncTenantDevices(
+                () -> isLoading.postValue(false),
+                errorMessage::postValue
+        );
     }
 
     public void selectDevice(DeviceStatus device) {

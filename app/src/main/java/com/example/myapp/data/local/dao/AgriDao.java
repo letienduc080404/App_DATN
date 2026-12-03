@@ -5,6 +5,7 @@ import androidx.room.Dao;
 import androidx.room.Insert;
 import androidx.room.OnConflictStrategy;
 import androidx.room.Query;
+import androidx.room.Transaction;
 
 import com.example.myapp.data.local.entities.AlertEntity;
 import com.example.myapp.data.local.entities.ChatMessageEntity;
@@ -53,4 +54,43 @@ public interface AgriDao {
 
     @Query("DELETE FROM chat_messages WHERE accountKey = :accountKey")
     void deleteChatMessagesByAccount(String accountKey);
+
+    @Transaction
+    default void replaceSensorData(SensorDataEntity data) {
+        deleteAllSensorData();
+        if (data != null) {
+            insertSensorData(data);
+        }
+    }
+
+    @Transaction
+    default void replaceAllDevices(List<DeviceEntity> devices) {
+        deleteAllDevices();
+        if (devices != null) {
+            for (DeviceEntity device : devices) {
+                if (device != null) {
+                    insertDevice(device);
+                }
+            }
+        }
+    }
+
+    @Transaction
+    default void replaceAllAlerts(List<AlertEntity> alerts) {
+        deleteAllAlerts();
+        if (alerts != null) {
+            for (AlertEntity alert : alerts) {
+                if (alert != null) {
+                    insertAlert(alert);
+                }
+            }
+        }
+    }
+
+    @Transaction
+    default void clearSessionData() {
+        deleteAllSensorData();
+        deleteAllAlerts();
+        deleteAllDevices();
+    }
 }
