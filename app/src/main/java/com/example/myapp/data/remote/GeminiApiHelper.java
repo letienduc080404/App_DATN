@@ -10,7 +10,6 @@ import com.google.gson.JsonObject;
 
 import java.io.IOException;
 import java.util.List;
-import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 
 import okhttp3.MediaType;
@@ -87,6 +86,7 @@ public final class GeminiApiHelper {
 
     private static OkHttpClient createDefaultHttpClient() {
         return new OkHttpClient.Builder()
+                .followRedirects(false)
                 .connectTimeout(15, TimeUnit.SECONDS)
                 .readTimeout(15, TimeUnit.SECONDS)
                 .writeTimeout(15, TimeUnit.SECONDS)
@@ -102,8 +102,14 @@ public final class GeminiApiHelper {
             String currentPrompt,
             SensorDataEntity sensorData) {
         JsonArray contents = new JsonArray();
+        List<ChatMessage> turns = new java.util.ArrayList<>();
+        if (historySnapshot != null) turns.addAll(historySnapshot);
+        ChatMessage last = turns.isEmpty() ? null : turns.get(turns.size() - 1);
+        if (currentPrompt != null && !currentPrompt.trim().isEmpty()
+                && (last == null || !last.isFromUser() || !currentPrompt.equals(last.getText())))
+            turns.add(new ChatMessage(currentPrompt, true));
         List<ChatMessage> recent = ChatViewModel.extractRecentHistoryForPrompt(
-                historySnapshot, ChatViewModel.MAX_MULTI_TURN_MESSAGES);
+                turns, ChatViewModel.MAX_MULTI_TURN_MESSAGES);
 
         for (int i = 0; i < recent.size(); i++) {
             ChatMessage msg = recent.get(i);
@@ -136,29 +142,53 @@ public final class GeminiApiHelper {
 
     public static String buildPromptWithIoTContext(String userText, SensorDataEntity sensorData) {
         StringBuilder prompt = new StringBuilder();
-        if (sensorData != null) {
-            prompt.append("=== CẢM BIẾN HIỆN TẠI ===\n");
-            prompt.append("Nhiệt độ: ").append(formatMetric(sensorData.temperature, "°C"))
-                    .append(" | Độ ẩm đất: ").append(formatMetric(sensorData.humidity, "%"))
-                    .append(" | pH: ").append(formatMetric(sensorData.phValue, ""))
-                    .append(" | EC: ").append(formatMetric(sensorData.ecValue, " mS/cm"))
-                    .append(" | NPK: ").append(formatMetric(sensorData.nitrogen, ""))
-                    .append("/").append(formatMetric(sensorData.phosphorus, ""))
-                    .append("/").append(formatMetric(sensorData.potassium, " mg/kg"))
-                    .append(" | Mực nước: ").append(formatMetric(sensorData.waterLevel, " cm"))
-                    .append("\n===\n");
+        long now = System.currentTimeMillis();
+        if (sensorData == null || sensorData.oldestReading == null) {
+            prompt.append("[Chưa có số đo xác định được nguồn và đơn vị.]\n");
+        } else if (sensorData.oldestReading <= 0 || now - sensorData.oldestReading > 15 * 60_000L
+                || sensorData.timestamp > now + 60_000L) {
+            prompt.append("[Số đo đã cũ hoặc thời gian không hợp lệ. Chưa có số đo hiện tại.]\n");
         } else {
-            prompt.append("[Chưa có dữ liệu cảm biến thực địa]\n");
+            prompt.append("=== CẢM BIẾN HIỆN TẠI ===\n");
+            prompt.append("Thời điểm gói đo (UTC): ").append(java.time.Instant.ofEpochMilli(sensorData.timestamp)).append('\n');
+            prompt.append("Nhiệt độ đất: ").append(formatMetric(sensorData.temperature, "°C"))
+                    .append(" | Độ ẩm đất: ").append(formatMetric(sensorData.humidity, " % thể tích"))
+                    .append(" | pH đất: ").append(formatMetric(sensorData.phValue, ""))
+                    .append(" | Độ dẫn điện đất (EC): ").append(formatMetric(sensorData.ecValue, " µS/cm"))
+                    .append(" | N: ").append(formatMetric(sensorData.nitrogen, " mg/kg"))
+                    .append(" | P: ").append(formatMetric(sensorData.phosphorus, " mg/kg"))
+                    .append(" | K: ").append(formatMetric(sensorData.potassium, " mg/kg"))
+                    .append(" | Độ mặn: ").append(formatMetric(sensorData.salinity, " mg/L"))
+                    .append(" | TDS: ").append(formatMetric(sensorData.tds, " mg/L"))
+                    .append(" | Mực nước: ").append(formatMetric(sensorData.waterLevel, " cm"))
+                    .append(" | Dòng cảm biến nước: ").append(formatMetric(sensorData.waterCurrent, " mA"))
+                    .append(" | Pin: ").append(formatMetric(sensorData.batteryPercent, " %"))
+                    .append(" | Điện áp pin: ").append(formatMetric(sensorData.batteryVoltage, " V")).append('\n');
         }
         prompt.append("Câu hỏi: ").append(userText);
         return prompt.toString();
     }
 
     private static String formatMetric(Double value, String unit) {
-        if (value == null) {
+        if (value == null || !Double.isFinite(value)) {
             return "chưa có";
         }
-        return String.format(Locale.US, "%.1f%s", value, unit);
+        return Double.toString(value) + unit;
+    }
+
+    /** Load only the authenticated station's allowed inputs. Called on the chat executor, after the user turn is saved. */
+    public GeminiResult replyForScope(com.example.myapp.data.local.dao.AgriDao dao, String scope,
+            String prompt, String apiKey, java.util.function.BooleanSupplier stillCurrent) {
+        if (scope == null || scope.isEmpty() || !stillCurrent.getAsBoolean())
+            return GeminiResult.failure("Phiên trò chuyện đã thay đổi.", 0, null);
+        List<ChatMessage> history = new java.util.ArrayList<>();
+        for (com.example.myapp.data.local.entities.ChatMessageEntity row :
+                dao.recentChat(scope, ChatViewModel.MAX_MULTI_TURN_MESSAGES)) {
+            history.add(new ChatMessage(row.messageText, row.isFromUser));
+        }
+        SensorDataEntity sensor = dao.getSensorForChat(scope);
+        if (!stillCurrent.getAsBoolean()) return GeminiResult.failure("Phiên trò chuyện đã thay đổi.", 0, null);
+        return generateReply(ChatViewModel.SYSTEM_INSTRUCTION, history, prompt, sensor, apiKey);
     }
 
     public GeminiResult generateReply(
@@ -200,12 +230,12 @@ public final class GeminiApiHelper {
                 }
 
                 int code = response.code();
-                technicalError = "HTTP Error (" + modelName + ") " + code + ": " + responseStr;
+                technicalError = "HTTP Error (" + modelName + ") " + code;
                 if ((code == 503 || code == 404 || code == 429) && i < models.length - 1) {
                     continue;
                 }
 
-                lastErrorMsg = formatHttpError(code, responseStr);
+                lastErrorMsg = formatHttpError(code);
                 break;
             } catch (IOException e) {
                 // Lỗi mạng IOException -> ngắt vòng lặp ngay ở lần đầu tiên
@@ -287,25 +317,7 @@ public final class GeminiApiHelper {
         return null;
     }
 
-    private static String formatHttpError(int code, String responseStr) {
-        String googleApiErrorMsg = "";
-        try {
-            JsonElement parsed = GSON.fromJson(responseStr, JsonElement.class);
-            if (parsed != null && parsed.isJsonObject()) {
-                JsonObject errJson = parsed.getAsJsonObject();
-                if (errJson.has("error") && errJson.get("error").isJsonObject()) {
-                    JsonObject errObj = errJson.getAsJsonObject("error");
-                    if (errObj.has("message") && !errObj.get("message").isJsonNull()) {
-                        googleApiErrorMsg = errObj.get("message").getAsString();
-                    }
-                }
-            }
-        } catch (Exception ignored) {
-        }
-
-        if (!googleApiErrorMsg.trim().isEmpty()) {
-            return "Lỗi kết nối AI (" + code + "): " + googleApiErrorMsg;
-        }
+    private static String formatHttpError(int code) {
         if (code == 401) {
             return "Lỗi xác thực API Key (401). Vui lòng kiểm tra lại Key trên Google AI Studio.";
         }

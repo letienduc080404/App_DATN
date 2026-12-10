@@ -22,7 +22,7 @@ import com.example.myapp.data.local.entities.SensorDataEntity;
                 DeviceEntity.class,
                 ChatMessageEntity.class
         },
-        version = 5,
+        version = 6,
         exportSchema = false
 )
 public abstract class AppDatabase extends RoomDatabase {
@@ -42,6 +42,17 @@ public abstract class AppDatabase extends RoomDatabase {
         }
     };
 
+    public static final Migration MIGRATION_5_6 = new Migration(5, 6) {
+        @Override public void migrate(@NonNull SupportSQLiteDatabase db) {
+            db.execSQL("ALTER TABLE chat_messages ADD COLUMN includeInPrompt INTEGER NOT NULL DEFAULT 0");
+            db.execSQL("ALTER TABLE sensor_data ADD COLUMN scope TEXT");
+            db.execSQL("ALTER TABLE sensor_data ADD COLUMN oldestReading INTEGER");
+            for (String column : new String[]{"batteryPercent", "batteryVoltage", "salinity", "tds", "waterCurrent"}) {
+                db.execSQL("ALTER TABLE sensor_data ADD COLUMN " + column + " REAL");
+            }
+        }
+    };
+
     public abstract AgriDao agriDao();
 
     public static AppDatabase getDatabase(final Context context) {
@@ -50,7 +61,7 @@ public abstract class AppDatabase extends RoomDatabase {
                 if (INSTANCE == null) {
                     INSTANCE = Room.databaseBuilder(context.getApplicationContext(),
                                     AppDatabase.class, "agri_guard_db")
-                            .addMigrations(MIGRATION_4_5)
+                            .addMigrations(MIGRATION_4_5, MIGRATION_5_6)
                             .fallbackToDestructiveMigration()
                             .build();
                 }

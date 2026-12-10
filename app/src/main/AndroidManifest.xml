@@ -48,6 +48,9 @@
             android:name=".ui.auth.ForgotPasswordActivity"
             android:windowSoftInputMode="adjustResize" />
 
+        <activity android:name=".ui.auth.DeviceSelectionActivity" android:exported="false" />
+        <activity android:name=".ui.device.DeviceConfigActivity" android:exported="false" />
+
         <meta-data
             android:name="com.google.android.geo.API_KEY"
             android:value="${MAPS_API_KEY}" />

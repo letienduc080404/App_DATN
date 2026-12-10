@@ -64,6 +64,16 @@ public class SessionManager {
         this.sharedPreferences = prefs;
         syncDefaultServerUrlIfChanged();
         migrateLegacyMockSession();
+        SharedPreferences legacy = appContext.getSharedPreferences("main_server_settings", Context.MODE_PRIVATE);
+        String oldUrl = normalizeServerUrl(legacy.getString("url", ServerSettings.DEFAULT_URL));
+        if (legacy.contains("url") || legacy.contains("deviceId")) {
+            if (!isLoggedIn() && oldUrl != null && !sharedPreferences.contains(KEY_SERVER_URL)) setServerUrl(oldUrl);
+            if (isLoggedIn() && getServerUrl().equals(oldUrl) && getActiveDeviceId() == null) {
+                String id = legacy.getString("deviceId", null);
+                if (id != null) setActiveDevice(id, legacy.getString("deviceName", id), false, true);
+            }
+            legacy.edit().remove("url").remove("deviceId").remove("deviceName").apply();
+        }
     }
 
     private static SharedPreferences createEncryptedPrefs(Context appContext)
@@ -125,6 +135,24 @@ public class SessionManager {
      */
     public String getCurrentAccountKey() {
         return resolveAccountKey(getUserEmail(), getToken());
+    }
+
+    /** Empty means there is no authenticated chat owner. Never use the bearer token as a key. */
+    public String getCacheScope() {
+        return isLoggedIn() ? chatScope(getServerUrl(), getToken(), getActiveDeviceId()) : "";
+    }
+
+    public static String chatScope(String server, String jwt, String device) {
+        if (server == null || jwt == null) return "";
+        try {
+            String payload = new String(decodeBase64Url(jwt.split("\\.")[1]), StandardCharsets.UTF_8);
+            JsonObject claims = new Gson().fromJson(payload, JsonObject.class);
+            String owner = claims.has("userId") ? claims.get("userId").getAsString() : "";
+            if (owner.trim().isEmpty()) return "";
+            return new Gson().toJson(new String[]{"chat-v2", server, owner, device});
+        } catch (RuntimeException malformed) {
+            return "";
+        }
     }
 
     public static String resolveAccountKey(String savedEmail, String jwtToken) {
@@ -225,38 +253,20 @@ public class SessionManager {
                 trimmed = "https://" + trimmed;
             }
         }
-        if (!trimmed.endsWith("/")) {
-            trimmed += "/";
-        }
+
         HttpUrl parsed = HttpUrl.parse(trimmed);
-        return parsed != null ? parsed.toString() : null;
+        if (parsed == null || !parsed.encodedPath().equals("/") || parsed.query() != null
+                || parsed.fragment() != null || !parsed.username().isEmpty() || !parsed.password().isEmpty()) return null;
+        String host = parsed.host();
+        if (!parsed.isHttps() && !host.equals("localhost") && !host.equals("127.0.0.1")
+                && !host.equals("10.0.2.2") && !host.equals("10.251.50.94")) return null;
+        return parsed.toString();
     }
 
-    private static boolean isPrivateLanHost(String lowerUrlWithoutScheme) {
-        String authority = lowerUrlWithoutScheme.split("/", 2)[0];
-        int atIdx = authority.lastIndexOf('@');
-        if (atIdx >= 0) {
-            authority = authority.substring(atIdx + 1);
-        }
-        int colonIdx = authority.indexOf(':');
-        String host = colonIdx >= 0 ? authority.substring(0, colonIdx) : authority;
-        if ("localhost".equals(host) || "127.0.0.1".equals(host)
-                || host.startsWith("10.") || host.startsWith("192.168.")) {
-            return true;
-        }
-        if (!host.startsWith("172.")) {
-            return false;
-        }
-        String[] parts = host.split("\\.");
-        if (parts.length != 4) {
-            return false;
-        }
-        try {
-            int second = Integer.parseInt(parts[1]);
-            return second >= 16 && second <= 31;
-        } catch (NumberFormatException e) {
-            return false;
-        }
+    private static boolean isPrivateLanHost(String address) {
+        String host = address.split("[:/]", 2)[0];
+        return "127.0.0.1".equals(host) || "localhost".equals(host)
+                || "10.0.2.2".equals(host) || "10.251.50.94".equals(host);
     }
 
     private void syncDefaultServerUrlIfChanged() {
@@ -272,7 +282,7 @@ public class SessionManager {
 
         // Khi nâng cấp từ bản cũ (chưa lưu lastDefault) hoặc đang dùng URL mặc định trước đó,
         // tự động chuyển sang URL mặc định mới từ cấu hình build.
-        if (savedUrl != null && (lastDefault == null || savedUrl.equals(lastDefault))) {
+        if (!isLoggedIn() && savedUrl != null && savedUrl.equals(lastDefault)) {
             editor.putString(KEY_SERVER_URL, currentDefault);
         }
         editor.apply();
@@ -287,6 +297,7 @@ public class SessionManager {
         if (normalized == null) {
             return false;
         }
+        if (!normalized.equals(getServerUrl())) clearSession();
         sharedPreferences.edit()
                 .putString(KEY_SERVER_URL, normalized)
                 .apply();

@@ -25,6 +25,12 @@ public interface AgriDao {
     @Query("SELECT * FROM sensor_data ORDER BY timestamp DESC")
     LiveData<List<SensorDataEntity>> getAllSensorDataHistory();
 
+    @Query("SELECT * FROM sensor_data WHERE scope = :scope AND oldestReading IS NOT NULL ORDER BY timestamp DESC LIMIT 1")
+    SensorDataEntity getSensorForChat(String scope);
+
+    @Query("SELECT * FROM (SELECT * FROM chat_messages WHERE accountKey = :scope AND includeInPrompt = 1 ORDER BY id DESC LIMIT :limit) ORDER BY id")
+    List<ChatMessageEntity> recentChat(String scope, int limit);
+
     @Query("DELETE FROM sensor_data")
     void deleteAllSensorData();
 

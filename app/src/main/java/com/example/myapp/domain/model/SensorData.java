@@ -12,7 +12,7 @@ public class SensorData {
     private final Double phosphorus;   // P (Photpho) - mg/kg
     private final Double potassium;    // K (Kali) - mg/kg
     private final Double waterLevel;   // Mực nước (cm)
-    private final Double ecValue;      // Độ mặn/Dẫn điện EC (mS/cm)
+    private final Double ecValue;      // Độ dẫn điện đất (µS/cm)
 
     public SensorData(long timestamp, Double temperature, Double humidity, Double phValue,
                       Double nitrogen, Double phosphorus, Double potassium,

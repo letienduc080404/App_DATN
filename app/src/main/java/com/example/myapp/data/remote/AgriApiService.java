@@ -6,6 +6,9 @@ import retrofit2.http.Body;
 import retrofit2.http.POST;
 
 public interface AgriApiService {
+    @POST("agri/accounts/register")
+    Call<JsonObject> register(@Body JsonObject body);
+
 
     // Auth endpoints
     @POST("api/auth/login")

@@ -2,13 +2,11 @@ package com.example.myapp.ui.auth;
 
 import android.content.Intent;
 import android.os.Bundle;
-import android.view.View;
 import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.lifecycle.ViewModelProvider;
 
-import com.example.myapp.MainActivity;
 import com.example.myapp.databinding.ActivityLoginBinding;
 import com.example.myapp.ui.UiInsetsHelper;
 import com.example.myapp.ui.viewmodel.AuthViewModel;
@@ -28,6 +26,12 @@ public class LoginActivity extends AppCompatActivity {
         viewModel = new ViewModelProvider(this).get(AuthViewModel.class);
 
         setupListeners();
+        binding.tvFormSubtitle.setText("Dùng cùng tài khoản với ThingsBoard");
+        String registeredEmail = getIntent().getStringExtra("registered_email");
+        if (registeredEmail != null) {
+            binding.etEmail.setText(registeredEmail);
+            binding.etPassword.requestFocus();
+        }
         observeViewModel();
     }
 
@@ -35,7 +39,7 @@ public class LoginActivity extends AppCompatActivity {
         // Nút Đăng nhập
         binding.btnLogin.setOnClickListener(v -> {
             String email = binding.etEmail.getText().toString().trim();
-            String password = binding.etPassword.getText().toString().trim();
+            String password = binding.etPassword.getText().toString();
 
             // Validate đầu vào
             if (email.isEmpty()) {
@@ -78,7 +82,7 @@ public class LoginActivity extends AppCompatActivity {
         viewModel.getLoginResult().observe(this, result -> {
             if ("OK".equals(result)) {
                 Toast.makeText(this, "Đăng nhập thành công!", Toast.LENGTH_SHORT).show();
-                Intent intent = new Intent(this, MainActivity.class);
+                Intent intent = new Intent(this, DeviceSelectionActivity.class);
                 intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
                 startActivity(intent);
                 finish();

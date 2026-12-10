@@ -8,14 +8,12 @@ import androidx.annotation.NonNull;
 import androidx.lifecycle.AndroidViewModel;
 import androidx.lifecycle.LiveData;
 import androidx.lifecycle.MutableLiveData;
-import androidx.lifecycle.Observer;
 
 import com.example.myapp.BuildConfig;
 import com.example.myapp.data.local.AppDatabase;
 import com.example.myapp.data.local.SessionManager;
 import com.example.myapp.data.local.dao.AgriDao;
 import com.example.myapp.data.local.entities.ChatMessageEntity;
-import com.example.myapp.data.local.entities.SensorDataEntity;
 import com.example.myapp.data.remote.GeminiApiHelper;
 import com.example.myapp.data.remote.SingleLiveEvent;
 import com.example.myapp.data.repository.AgriRepositoryImpl;
@@ -55,6 +53,8 @@ public class ChatViewModel extends AndroidViewModel {
             "- KHÔNG mở bài/kết bài rườm rà, KHÔNG lặp lại câu hỏi của người dùng.\n" +
             "- Khi cần hỏi thêm, chỉ hỏi tối đa 1–2 câu ngắn nhất.\n\n" +
             "Nguyên tắc chuyên môn bắt buộc:\n" +
+            "Khi được hỏi số đo, trả lời trực tiếp theo khối cảm biến mới nhất. Chỉ dùng số trong lịch sử như số cũ. " +
+            "Trường thiếu, quá hạn hoặc không rõ đơn vị phải nói chưa có số đo. Không suy ra dữ liệu người dùng hay trạm khác.\n" +
             "1. Xác định cây trồng: Nếu chưa rõ loại cây, KHÔNG đoán mò phác đồ. Hỏi ngắn: \"Bạn đang trồng cây gì (và giai đoạn nào)?\" kèm 3 gợi ý siêu ngắn để chọn.\n" +
             "2. Đã biết cây trồng: Bám sát giai đoạn sinh trưởng (cây con/ra hoa/nuôi trái/thu hoạch), triệu chứng và hình thức trồng (đất/nhà màng); thiếu ý nào hỏi ngắn ý đó.\n" +
             "3. Khách quan: Dựa vào dữ liệu cảm biến đính kèm (nếu có), chỉ nêu chỉ số liên quan/bất thường; thiếu số đo thực địa phải nêu ngắn gọn mức tham khảo.\n" +
@@ -73,10 +73,6 @@ public class ChatViewModel extends AndroidViewModel {
 
     private final SessionManager sessionManager;
     private final AgriDao agriDao;
-    private final LiveData<SensorDataEntity> sensorLiveData;
-    private volatile SensorDataEntity latestSensorData;
-    private final Observer<SensorDataEntity> sensorObserver;
-
     private String currentAccountKey;
     private long historyGeneration = 0;
 
@@ -87,14 +83,11 @@ public class ChatViewModel extends AndroidViewModel {
         this.agriDao = AppDatabase.getDatabase(application).agriDao();
         this.agriRepository = AgriRepositoryImpl.getInstance(application);
         this.geminiApiHelper = new GeminiApiHelper();
-        this.sensorLiveData = agriDao.getLatestSensorData();
-        this.currentAccountKey = sessionManager.getCurrentAccountKey();
+        this.currentAccountKey = sessionManager.getCacheScope();
 
         resetStoreToWelcomeLocked();
         loadAccountHistoryAsync(this.currentAccountKey, this.historyGeneration);
 
-        sensorObserver = data -> this.latestSensorData = data;
-        sensorLiveData.observeForever(sensorObserver);
     }
 
     public LiveData<List<ChatMessage>> getMessages() {
@@ -144,9 +137,9 @@ public class ChatViewModel extends AndroidViewModel {
             String deviceDisplay) {
         String action = command != null ? command.actionLabel : "Điều khiển thiết bị";
         if (deviceDisplay != null && !deviceDisplay.trim().isEmpty()) {
-            return "🎙️ Đã thực hiện: " + action + " (" + deviceDisplay.trim() + ").";
+            return "🎙️ Đã gửi lệnh: " + action + " (" + deviceDisplay.trim() + ").";
         }
-        return "🎙️ Đã thực hiện: " + action + ".";
+        return "🎙️ Đã gửi lệnh: " + action + ".";
     }
 
     public static String formatRpcErrorReply(
@@ -165,12 +158,13 @@ public class ChatViewModel extends AndroidViewModel {
      * Kiểm tra nếu tài khoản hiện tại thay đổi (ví dụ vừa đăng nhập tài khoản khác) thì tải lại lịch sử tương ứng.
      */
     public void refreshAccountSessionIfChanged() {
-        String latestAccountKey = sessionManager.getCurrentAccountKey();
+        String latestAccountKey = sessionManager.getCacheScope();
         long targetGeneration;
         synchronized (historyLock) {
             if (latestAccountKey.equals(currentAccountKey)) {
                 return;
             }
+            speakReplyEvent.reset();
             currentAccountKey = latestAccountKey;
             historyGeneration++;
             targetGeneration = historyGeneration;
@@ -208,20 +202,19 @@ public class ChatViewModel extends AndroidViewModel {
 
         final String accountSnapshot;
         final long generationSnapshot;
-        final List<ChatMessage> historySnapshot;
+        if (sessionManager.getCacheScope().isEmpty()) return;
 
         synchronized (historyLock) {
             accountSnapshot = currentAccountKey;
             generationSnapshot = historyGeneration;
             messageStore.add(new ChatMessage(trimmedUserText, true));
             publishStoreSnapshotLocked();
-            historySnapshot = new ArrayList<>(messageStore);
         }
 
-        persistChatMessageAsync(accountSnapshot, trimmedUserText, true, generationSnapshot);
 
         // Kiểm tra lệnh điều khiển bơm/đèn (tách biệt với câu hỏi tư vấn nông nghiệp)
         VoiceRpcCommandParser.VoiceRpcCommand rpcCommand = VoiceRpcCommandParser.parse(trimmedUserText);
+        persistChatMessageAsync(accountSnapshot, trimmedUserText, rpcCommand == null, generationSnapshot);
         if (rpcCommand != null) {
             final String rpcThinkingMarker = createThinkingMarker(thinkingSequence.incrementAndGet());
             synchronized (historyLock) {
@@ -274,15 +267,10 @@ public class ChatViewModel extends AndroidViewModel {
             }
         }
 
-        final SensorDataEntity sensorSnapshot = latestSensorData;
         executor.execute(() -> {
-            GeminiApiHelper.GeminiResult result = geminiApiHelper.generateReply(
-                    SYSTEM_INSTRUCTION,
-                    historySnapshot,
-                    trimmedUserText,
-                    sensorSnapshot,
-                    apiKey
-            );
+            GeminiApiHelper.GeminiResult result = geminiApiHelper.replyForScope(
+                    agriDao, accountSnapshot, trimmedUserText, apiKey,
+                    () -> isCurrent(accountSnapshot, generationSnapshot));
             if (!result.success && result.technicalError != null) {
                 Log.e(GEMINI_ERROR_TAG, result.technicalError);
             }
@@ -297,11 +285,19 @@ public class ChatViewModel extends AndroidViewModel {
         });
     }
 
+    private boolean isCurrent(String key, long generation) {
+        synchronized (historyLock) {
+            return !key.isEmpty() && generation == historyGeneration && key.equals(currentAccountKey)
+                    && key.equals(sessionManager.getCacheScope());
+        }
+    }
+
     private void loadAccountHistoryAsync(String accountKey, long expectedGeneration) {
         executor.execute(() -> {
+            if (!isCurrent(accountKey, expectedGeneration)) return;
             List<ChatMessageEntity> saved = agriDao.getChatMessagesByAccountSync(accountKey);
             synchronized (historyLock) {
-                if (expectedGeneration != historyGeneration || !accountKey.equals(currentAccountKey)) {
+                if (!isCurrent(accountKey, expectedGeneration)) {
                     return;
                 }
                 List<ChatMessage> merged = new ArrayList<>();
@@ -325,15 +321,16 @@ public class ChatViewModel extends AndroidViewModel {
     }
 
     private void persistChatMessageAsync(
-            String accountKey, String text, boolean isFromUser, long expectedGeneration) {
+            String accountKey, String text, boolean includeInPrompt, long expectedGeneration) {
         executor.execute(() -> {
             synchronized (historyLock) {
-                if (expectedGeneration != historyGeneration || !accountKey.equals(currentAccountKey)) {
+                if (!isCurrent(accountKey, expectedGeneration)) {
                     return;
                 }
             }
-            agriDao.insertChatMessage(
-                    new ChatMessageEntity(accountKey, text, isFromUser, System.currentTimeMillis()));
+            ChatMessageEntity row = new ChatMessageEntity(accountKey, text, true, System.currentTimeMillis());
+            row.includeInPrompt = includeInPrompt;
+            agriDao.insertChatMessage(row);
         });
     }
 
@@ -348,7 +345,11 @@ public class ChatViewModel extends AndroidViewModel {
         if (Looper.myLooper() == Looper.getMainLooper()) {
             messages.setValue(snapshot);
         } else {
-            messages.postValue(snapshot);
+            final String key = currentAccountKey;
+            final long generation = historyGeneration;
+            new android.os.Handler(Looper.getMainLooper()).post(() -> {
+                if (isCurrent(key, generation)) messages.setValue(snapshot);
+            });
         }
     }
 
@@ -395,7 +396,7 @@ public class ChatViewModel extends AndroidViewModel {
             long expectedGeneration) {
         boolean shouldSave;
         synchronized (historyLock) {
-            if (expectedGeneration != historyGeneration || !accountKey.equals(currentAccountKey)) {
+            if (!isCurrent(accountKey, expectedGeneration)) {
                 return;
             }
             replaceThinkingMarkerInList(messageStore, thinkingMarker, reply);
@@ -404,8 +405,12 @@ public class ChatViewModel extends AndroidViewModel {
         }
 
         if (shouldSave) {
-            Runnable insertTask = () -> agriDao.insertChatMessage(
-                    new ChatMessageEntity(accountKey, reply, false, System.currentTimeMillis()));
+            Runnable insertTask = () -> {
+                if (!isCurrent(accountKey, expectedGeneration)) return;
+                ChatMessageEntity row = new ChatMessageEntity(accountKey, reply, false, System.currentTimeMillis());
+                row.includeInPrompt = !reply.startsWith("🎙️");
+                agriDao.insertChatMessage(row);
+            };
             if (Looper.myLooper() == Looper.getMainLooper()) {
                 if (!executor.isShutdown()) {
                     executor.execute(insertTask);
@@ -415,14 +420,16 @@ public class ChatViewModel extends AndroidViewModel {
             }
         }
         if (shouldSpeak) {
-            speakReplyEvent.postValue(reply);
+            new android.os.Handler(Looper.getMainLooper()).post(() -> {
+                if (isCurrent(accountKey, expectedGeneration)) speakReplyEvent.setValue(reply);
+            });
         }
     }
 
     @Override
     protected void onCleared() {
         super.onCleared();
-        sensorLiveData.removeObserver(sensorObserver);
+        synchronized (historyLock) { historyGeneration++; }
         executor.shutdownNow();
     }
 }

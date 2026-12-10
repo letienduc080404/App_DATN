@@ -45,7 +45,7 @@ public class AlertAdapter extends ListAdapter<AlertMessage, AlertAdapter.AlertVi
                                                   @NonNull AlertMessage newItem) {
                     // So sánh toàn bộ nội dung để quyết định có vẽ lại item không
                     return oldItem.getContent().equals(newItem.getContent())
-                            && oldItem.getPriority() == newItem.getPriority();
+                            && java.util.Objects.equals(oldItem.getPriority(), newItem.getPriority());
                 }
             };
 

@@ -8,6 +8,14 @@ public class SensorDataEntity {
     @PrimaryKey
     public long timestamp;
 
+    public String scope;
+    public Long oldestReading;
+    public Double batteryPercent;
+    public Double batteryVoltage;
+    public Double salinity;
+    public Double tds;
+    public Double waterCurrent;
+
     public Double temperature;
     public Double humidity;
     public Double phValue;

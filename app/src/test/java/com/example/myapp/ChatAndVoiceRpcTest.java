@@ -116,8 +116,9 @@ public class ChatAndVoiceRpcTest {
     @Test
     public void buildMultiTurnContents_attachesIoTContextOnlyToLastMessage() {
         SensorDataEntity sensor = new SensorDataEntity(
-                1764574948000L, 29.5, 68.0, 6.2, 45.0, 22.0, 38.0, 12.0, 1.3
+                System.currentTimeMillis(), 29.5, 68.0, 6.2, 45.0, 22.0, 38.0, 12.0, 1.3
         );
+        sensor.oldestReading = sensor.timestamp;
         List<ChatMessage> history = Arrays.asList(
                 new ChatMessage(ChatViewModel.WELCOME_MESSAGE, false),
                 new ChatMessage("Cây lúa bị vàng lá", true),
@@ -143,7 +144,7 @@ public class ChatAndVoiceRpcTest {
                 .getAsJsonArray("parts").get(0).getAsJsonObject()
                 .get("text").getAsString();
         assertTrue(lastText.contains("=== CẢM BIẾN HIỆN TẠI ==="));
-        assertTrue(lastText.contains("Nhiệt độ: 29.5°C"));
+        assertTrue(lastText.contains("Nhiệt độ đất: 29.5°C"));
         assertTrue(lastText.contains("Câu hỏi: Vườn có cần bón thêm kali không?"));
     }
 

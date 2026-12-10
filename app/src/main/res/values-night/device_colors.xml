@@ -1,0 +1,7 @@
+<resources>
+    <color name="device_page">#121713</color>
+    <color name="device_surface">#1C241E</color>
+    <color name="device_edge">#475448</color>
+    <color name="device_input">#232F26</color>
+    <color name="device_action">#A2D6A0</color>
+</resources>

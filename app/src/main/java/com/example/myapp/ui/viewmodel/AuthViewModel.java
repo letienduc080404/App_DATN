@@ -74,6 +74,8 @@ public class AuthViewModel extends AndroidViewModel {
 
     // ───── ĐĂNG NHẬP ─────
     public void login(String email, String password) {
+        if (Boolean.TRUE.equals(isLoading.getValue())) return;
+        String endpoint = sessionManager.getServerUrl();
         ApiClient.resetAuthErrorEvent();
         isLoading.setValue(true);
 
@@ -84,6 +86,11 @@ public class AuthViewModel extends AndroidViewModel {
         getApiService().login(body).enqueue(new Callback<JsonObject>() {
             @Override
             public void onResponse(Call<JsonObject> call, Response<JsonObject> response) {
+                if (!endpoint.equals(sessionManager.getServerUrl())) {
+                    isLoading.setValue(false);
+                    errorMessage.setValue("Server đã thay đổi. Vui lòng đăng nhập lại.");
+                    return;
+                }
                 if (response.isSuccessful() && response.body() != null) {
                     String token = extractLoginToken(response.body());
                     if (token != null) {
@@ -96,8 +103,6 @@ public class AuthViewModel extends AndroidViewModel {
                         authExecutor.execute(() -> {
                             AgriRepositoryImpl repo = AgriRepositoryImpl.getInstance(getApplication());
                             repo.clearLocalDataSync();
-                            repo.syncTenantDevicesSync();
-                            repo.syncDataSync();
                             isLoading.postValue(false);
                             loginResult.postValue("OK");
                         });
@@ -120,11 +125,34 @@ public class AuthViewModel extends AndroidViewModel {
         });
     }
 
-    // ───── ĐĂNG KÝ (CHỜ TÍCH HỢP BACKEND RIÊNG) ─────
-    public void register(String email, String password, String deviceName) {
-        registerResult.setValue(REGISTER_BACKEND_REQUIRED);
+    public void register(String email, String password) {
+        if (Boolean.TRUE.equals(isLoading.getValue())) return;
+        JsonObject body = new JsonObject();
+        body.addProperty("email", email.trim());
+        body.addProperty("password", password);
+        isLoading.setValue(true);
+        getApiService().register(body).enqueue(new Callback<JsonObject>() {
+            @Override public void onResponse(Call<JsonObject> call, Response<JsonObject> response) {
+                isLoading.setValue(false);
+                if (response.code() == 201 && response.body() != null) {
+                    registerResult.setValue("OK");
+                } else {
+                    String message;
+                    switch (response.code()) {
+                        case 400: message = "Kiểm tra địa chỉ email và yêu cầu mật khẩu của server."; break;
+                        case 409: message = "Email đã được sử dụng. Hãy đăng nhập."; break;
+                        case 429: message = "Có quá nhiều yêu cầu. Vui lòng thử lại sau."; break;
+                        default: message = "Dịch vụ đăng ký chưa sẵn sàng (HTTP " + response.code() + ").";
+                    }
+                    errorMessage.setValue(message);
+                }
+            }
+            @Override public void onFailure(Call<JsonObject> call, Throwable t) {
+                isLoading.setValue(false);
+                if (!call.isCanceled()) errorMessage.setValue("Chưa nhận được xác nhận từ server. Hãy thử đăng nhập trước khi đăng ký lại.");
+            }
+        });
     }
-
     // ───── QUÊN MẬT KHẨU (THINGSBOARD REST API) ─────
     public void forgotPassword(String email) {
         isLoading.setValue(true);

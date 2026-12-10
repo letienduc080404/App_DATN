@@ -66,6 +66,22 @@ public final class ThingsBoardParser {
             return null;
         }
 
+        if (telemetryJson != null && (telemetryJson.has("soil_valid") || telemetryJson.has("water_valid")
+                || telemetryJson.has("soil_temp") || telemetryJson.has("soil_ph") || telemetryJson.has("soil_moisture")
+                || telemetryJson.has("soil_ec") || telemetryJson.has("water_level_cm") || telemetryJson.has("bat_valid")
+                || telemetryJson.has("soil_n") || telemetryJson.has("soil_p") || telemetryJson.has("soil_k"))) {
+            TelemetrySnapshot frame = new TelemetrySnapshot(telemetryJson, false);
+            if (frame.oldestReading() == 0) return null;
+            SensorDataEntity row = new SensorDataEntity(frame.timestamp, frame.temperature, frame.humidity, frame.ph,
+                    frame.nitrogen, frame.phosphorus, frame.potassium, frame.water, frame.ec);
+            if (frame.hasVerifiedTime()) row.oldestReading = frame.oldestReading();
+            row.batteryPercent = frame.battery;
+            row.batteryVoltage = frame.voltage;
+            row.salinity = frame.salinity;
+            row.tds = frame.tds;
+            row.waterCurrent = frame.waterCurrent;
+            return row;
+        }
         Double temp = extractTelemetryMetric(telemetryJson, TEMP_KEYS, TEMP_PREFIXES);
         Double humi = extractTelemetryMetric(telemetryJson, HUMI_KEYS, HUMI_PREFIXES);
         Double ph = extractTelemetryMetric(telemetryJson, PH_KEYS, PH_PREFIXES);
@@ -82,7 +98,7 @@ public final class ThingsBoardParser {
 
         long latestTs = extractLatestTimestamp(telemetryJson);
         if (latestTs <= 0) {
-            latestTs = System.currentTimeMillis();
+            return null;
         }
 
         return new SensorDataEntity(latestTs, temp, humi, ph, n, p, k, water, ec);
@@ -195,6 +211,10 @@ public final class ThingsBoardParser {
     }
 
     public static int extractBattery(JsonObject telemetryJson, JsonArray attributes) {
+        if (telemetryJson != null && telemetryJson.has("bat_valid")) {
+            Double value = new TelemetrySnapshot(telemetryJson).battery;
+            return value == null ? -1 : (int) Math.round(value);
+        }
         Double val = extractTelemetryDouble(telemetryJson, BATTERY_KEYS);
         if (val == null && telemetryJson != null) {
             for (String prefix : BATTERY_PREFIXES) {
@@ -237,6 +257,10 @@ public final class ThingsBoardParser {
     }
 
     public static double extractLatitude(JsonObject telemetryJson, JsonArray attributes) {
+        if (telemetryJson != null && telemetryJson.has("gps_valid")) {
+            Double value = new TelemetrySnapshot(telemetryJson).latitude;
+            return value == null ? 0 : value;
+        }
         Double val = extractTelemetryDouble(telemetryJson, LAT_KEYS);
         if (val == null) {
             val = extractAttributeDouble(attributes, LAT_KEYS);
@@ -245,6 +269,10 @@ public final class ThingsBoardParser {
     }
 
     public static double extractLongitude(JsonObject telemetryJson, JsonArray attributes) {
+        if (telemetryJson != null && telemetryJson.has("gps_valid")) {
+            Double value = new TelemetrySnapshot(telemetryJson).longitude;
+            return value == null ? 0 : value;
+        }
         Double val = extractTelemetryDouble(telemetryJson, LNG_KEYS);
         if (val == null) {
             val = extractAttributeDouble(attributes, LNG_KEYS);

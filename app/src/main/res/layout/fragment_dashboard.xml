@@ -181,6 +181,15 @@
 
             </com.google.android.material.card.MaterialCardView>
 
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btn_device_config"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginHorizontal="16dp"
+                android:layout_marginTop="12dp"
+                android:text="Cấu hình thiết bị"
+                android:textAllCaps="false" />
+
             <!-- ─────────────── SECTION TITLE ─────────────── -->
             <TextView
                 android:layout_width="wrap_content"

@@ -67,6 +67,8 @@ public class DashboardFragment extends Fragment {
             Toast.makeText(requireContext(), "Đang đồng bộ dữ liệu mới nhất...", Toast.LENGTH_SHORT).show();
         });
 
+        binding.btnDeviceConfig.setOnClickListener(v -> startActivity(new android.content.Intent(
+                requireContext(), com.example.myapp.ui.device.DeviceConfigActivity.class)));
         binding.btnLogout.setOnClickListener(v -> {
             if (getActivity() instanceof com.example.myapp.MainActivity) {
                 ((com.example.myapp.MainActivity) getActivity()).performLogout();
@@ -107,11 +109,11 @@ public class DashboardFragment extends Fragment {
         setupCard(binding.cardHumidity, "Độ ẩm đất", "%", R.drawable.ic_humidity, R.color.agri_secondary_blue, R.color.accent_blue_light);
         setupCard(binding.cardPh, "Độ pH", "pH", R.drawable.ic_ph, R.color.agri_tertiary_yellow, R.color.accent_yellow_light);
         setupCard(binding.cardWaterLevel, "Mực nước", "cm", R.drawable.ic_humidity, R.color.agri_secondary_blue, R.color.accent_blue_light);
-        setupCard(binding.cardTemp, "Nhiệt độ", "°C", R.drawable.ic_temp, R.color.agri_error_red, R.color.accent_red_light);
+        setupCard(binding.cardTemp, "Nhiệt độ đất", "°C", R.drawable.ic_temp, R.color.agri_error_red, R.color.accent_red_light);
         setupCard(binding.cardN, "Nitơ (N)", "mg/kg", R.drawable.ic_nutrient, R.color.agri_primary_green, R.color.accent_green_light);
         setupCard(binding.cardP, "Photpho (P)", "mg/kg", R.drawable.ic_nutrient, R.color.agri_primary_green, R.color.accent_green_light);
         setupCard(binding.cardK, "Kali (K)", "mg/kg", R.drawable.ic_nutrient, R.color.agri_primary_green, R.color.accent_green_light);
-        setupCard(binding.cardEc, "Độ mặn EC", "mS/cm", R.drawable.ic_dot_indicator, R.color.agri_teal, R.color.accent_teal_light);
+        setupCard(binding.cardEc, "Độ dẫn điện đất", "µS/cm", R.drawable.ic_dot_indicator, R.color.agri_teal, R.color.accent_teal_light);
     }
 
     private void setupCard(ItemSensorCardBinding cardBinding, String label, String unit, int iconRes, int colorRes, int bgColorRes) {

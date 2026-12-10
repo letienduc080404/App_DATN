@@ -1,14 +1,12 @@
 package com.example.myapp.ui.auth;
 
 import android.os.Bundle;
-import android.util.Patterns;
 import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.lifecycle.ViewModelProvider;
 
 import com.example.myapp.databinding.ActivityForgotPasswordBinding;
-import com.example.myapp.ui.UiInsetsHelper;
 import com.example.myapp.ui.viewmodel.AuthViewModel;
 
 public class ForgotPasswordActivity extends AppCompatActivity {
@@ -21,12 +19,7 @@ public class ForgotPasswordActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         binding = ActivityForgotPasswordBinding.inflate(getLayoutInflater());
         setContentView(binding.getRoot());
-        UiInsetsHelper.applyAuthScreenInsets(
-                this,
-                binding.layoutForgotRoot,
-                false,
-                binding.btnBack
-        );
+        com.example.myapp.ui.UiInsetsHelper.applyAuthScreenInsets(this, binding.getRoot(), true);
 
         viewModel = new ViewModelProvider(this).get(AuthViewModel.class);
 
@@ -38,16 +31,12 @@ public class ForgotPasswordActivity extends AppCompatActivity {
         // Nút quay lại
         binding.btnBack.setOnClickListener(v -> finish());
 
-        // Nút Gửi liên kết khôi phục
+        // Nút Gửi mã xác nhận
         binding.btnSendCode.setOnClickListener(v -> {
             String email = binding.etEmail.getText().toString().trim();
 
-            if (email.isEmpty()) {
-                binding.tilEmail.setError("Vui lòng nhập email");
-                return;
-            }
-            if (!Patterns.EMAIL_ADDRESS.matcher(email).matches()) {
-                binding.tilEmail.setError("Email không đúng định dạng");
+            if (!android.util.Patterns.EMAIL_ADDRESS.matcher(email).matches()) {
+                binding.tilEmail.setError("Vui lòng nhập email hợp lệ");
                 return;
             }
             binding.tilEmail.setError(null);
@@ -63,14 +52,14 @@ public class ForgotPasswordActivity extends AppCompatActivity {
         // Loading state
         viewModel.isLoading().observe(this, isLoading -> {
             binding.btnSendCode.setEnabled(!isLoading);
-            binding.btnSendCode.setText(isLoading ? "Đang gửi..." : "GỬI LIÊN KẾT KHÔI PHỤC");
+            binding.btnSendCode.setText(isLoading ? "Đang gửi..." : "GỬI LIÊN KẾT");
         });
 
         // Gửi thành công
         viewModel.getForgotPasswordResult().observe(this, result -> {
             if ("OK".equals(result)) {
                 Toast.makeText(this,
-                        "Liên kết đặt lại mật khẩu đã được gửi nếu email hợp lệ và máy chủ đã cấu hình Mail.",
+                        "Nếu email đã đăng ký, hãy kiểm tra thư để đặt lại mật khẩu.",
                         Toast.LENGTH_LONG).show();
                 finish();
             }

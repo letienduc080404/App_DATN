@@ -54,6 +54,12 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
 
+        if (sessionManager.getActiveDeviceId() == null) {
+            startActivity(new Intent(this, com.example.myapp.ui.auth.DeviceSelectionActivity.class));
+            finish();
+            return;
+        }
+
         // Khởi tạo ViewBinding
         binding = ActivityMainBinding.inflate(getLayoutInflater());
         setContentView(binding.getRoot());

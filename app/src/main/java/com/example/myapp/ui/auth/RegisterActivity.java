@@ -1,15 +1,13 @@
 package com.example.myapp.ui.auth;
 
+import android.content.Intent;
 import android.os.Bundle;
-import android.util.Patterns;
 import android.widget.Toast;
 
-import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.lifecycle.ViewModelProvider;
 
 import com.example.myapp.databinding.ActivityRegisterBinding;
-import com.example.myapp.ui.UiInsetsHelper;
 import com.example.myapp.ui.viewmodel.AuthViewModel;
 
 public class RegisterActivity extends AppCompatActivity {
@@ -22,13 +20,7 @@ public class RegisterActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         binding = ActivityRegisterBinding.inflate(getLayoutInflater());
         setContentView(binding.getRoot());
-        UiInsetsHelper.applyAuthScreenInsets(
-                this,
-                binding.layoutRegisterRoot,
-                false,
-                binding.btnBack,
-                binding.btnServerConfig
-        );
+        com.example.myapp.ui.UiInsetsHelper.applyAuthScreenInsets(this, binding.getRoot(), true);
 
         viewModel = new ViewModelProvider(this).get(AuthViewModel.class);
 
@@ -43,27 +35,19 @@ public class RegisterActivity extends AppCompatActivity {
         // Nút Đăng ký
         binding.btnRegister.setOnClickListener(v -> {
             String email = binding.etEmail.getText().toString().trim();
-            String password = binding.etPassword.getText().toString().trim();
-            String confirmPassword = binding.etConfirmPassword.getText().toString().trim();
-            String deviceName = binding.etDeviceName.getText().toString().trim();
+            String password = binding.etPassword.getText().toString();
+            String confirmPassword = binding.etConfirmPassword.getText().toString();
 
             // Validate
-            if (email.isEmpty()) {
-                binding.tilEmail.setError("Vui lòng nhập email");
-                return;
-            }
-            if (!Patterns.EMAIL_ADDRESS.matcher(email).matches()) {
-                binding.tilEmail.setError("Email không đúng định dạng");
+            if (!android.util.Patterns.EMAIL_ADDRESS.matcher(email).matches()) {
+                binding.tilEmail.setError("Vui lòng nhập email hợp lệ");
                 return;
             }
             binding.tilEmail.setError(null);
 
-            if (password.isEmpty()) {
-                binding.tilPassword.setError("Vui lòng nhập mật khẩu");
-                return;
-            }
-            if (password.length() < 6) {
-                binding.tilPassword.setError("Mật khẩu phải có ít nhất 6 ký tự");
+            if (password.codePointCount(0, password.length()) < 10
+                    || password.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 72) {
+                binding.tilPassword.setError("Dùng ít nhất 10 ký tự, tối đa 72 byte UTF-8");
                 return;
             }
             binding.tilPassword.setError(null);
@@ -74,17 +58,8 @@ public class RegisterActivity extends AppCompatActivity {
             }
             binding.tilConfirmPassword.setError(null);
 
-            if (deviceName.isEmpty()) {
-                binding.tilDeviceName.setError("Vui lòng nhập tên trạm đo");
-                return;
-            }
-            binding.tilDeviceName.setError(null);
-
-            viewModel.register(email, password, deviceName);
+            viewModel.register(email, password);
         });
-
-        // Cấu hình máy chủ
-        binding.btnServerConfig.setOnClickListener(v -> ServerConfigDialogHelper.show(this, viewModel));
 
         // Chuyển về Đăng nhập
         binding.tvGoLogin.setOnClickListener(v -> finish());
@@ -97,15 +72,16 @@ public class RegisterActivity extends AppCompatActivity {
             binding.btnRegister.setText(isLoading ? "Đang xử lý..." : "TẠO TÀI KHOẢN");
         });
 
-        // Hướng dẫn đăng ký khi chờ nối Backend riêng
+        // Đăng ký thành công
         viewModel.getRegisterResult().observe(this, result -> {
-            if (AuthViewModel.REGISTER_BACKEND_REQUIRED.equals(result)) {
-                new AlertDialog.Builder(this)
-                        .setTitle("Chưa hỗ trợ tự đăng ký")
-                        .setMessage("Vì lý do bảo mật, tài khoản quản trị không lưu trên ứng dụng. Tính năng tự đăng ký đang chờ kết nối Backend riêng — vui lòng liên hệ quản trị viên ThingsBoard để được cấp tài khoản.")
-                        .setPositiveButton("Quay lại Đăng nhập", (dialog, which) -> finish())
-                        .setNegativeButton("Đóng", null)
-                        .show();
+            if ("OK".equals(result)) {
+                Toast.makeText(this, "Đăng ký thành công! Vui lòng đăng nhập.", Toast.LENGTH_LONG).show();
+                // Quay về LoginActivity
+                Intent intent = new Intent(this, LoginActivity.class);
+                intent.putExtra("registered_email", binding.etEmail.getText().toString().trim());
+                intent.setFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                startActivity(intent);
+                finish();
             }
         });
 

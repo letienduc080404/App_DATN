@@ -1,0 +1,23 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto" style="@style/DevicePage" android:orientation="vertical">
+    <include android:id="@+id/header" layout="@layout/device_page_header" />
+    <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
+        <ListView android:id="@+id/station_list" android:layout_width="match_parent" android:layout_height="match_parent"
+            android:clipToPadding="false" android:paddingHorizontal="16dp" android:paddingVertical="12dp"
+            android:divider="@android:color/transparent" android:dividerHeight="8dp" android:drawSelectorOnTop="true" />
+        <LinearLayout android:id="@+id/picker_message" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_gravity="center" android:gravity="center" android:paddingHorizontal="36dp" android:orientation="vertical">
+            <ProgressBar android:id="@+id/picker_progress" android:layout_width="36dp" android:layout_height="36dp" />
+            <ImageView android:id="@+id/empty_icon" android:layout_width="60dp" android:layout_height="60dp"
+                android:padding="16dp" android:visibility="gone" android:background="@drawable/bg_sensor_icon_circle"
+                android:src="@drawable/ic_device" app:tint="@color/agri_primary_green" android:importantForAccessibility="no" />
+            <TextView android:id="@+id/picker_status" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:layout_marginTop="14dp" android:gravity="center" android:textAppearance="?attr/textAppearanceBodyLarge"
+                android:textColor="?attr/colorOnSurfaceVariant" android:accessibilityLiveRegion="polite" android:text="@string/device_picker_loading" />
+        </LinearLayout>
+    </FrameLayout>
+    <FrameLayout style="@style/DeviceFooter">
+        <com.google.android.material.button.MaterialButton android:id="@+id/return_to_login" style="@style/DeviceSecondary"
+            android:layout_width="match_parent" android:layout_height="wrap_content" android:text="@string/device_login_return"
+            app:icon="@drawable/ic_logout" app:iconGravity="textStart" app:iconTint="@color/device_action" />
+    </FrameLayout>
+</LinearLayout>

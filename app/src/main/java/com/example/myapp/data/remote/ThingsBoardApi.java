@@ -11,6 +11,20 @@ import retrofit2.http.Path;
 import retrofit2.http.Query;
 
 public interface ThingsBoardApi {
+    @GET("api/plugins/telemetry/DEVICE/{id}/values/attributes/{scope}")
+    Call<JsonArray> getConfig(@Path("id") String deviceId, @Path("scope") String scope, @Query("keys") String keys);
+
+    @POST("api/plugins/telemetry/DEVICE/{id}/SHARED_SCOPE")
+    Call<Void> saveConfig(@Path("id") String deviceId, @Body JsonObject changes);
+
+    @GET("api/auth/user")
+    Call<JsonObject> getCurrentUser();
+
+    @GET("api/customer/{customerId}/devices")
+    Call<JsonObject> getCustomerDevices(@Path("customerId") String customerId,
+                                        @Query("pageSize") int size, @Query("page") int page);
+
+
 
     // API lấy dữ liệu Telemetry (timeseries) mới nhất từ ThingsBoard (keys = null sẽ lấy tất cả key)
     @GET("api/plugins/telemetry/{entityType}/{entityId}/values/timeseries")

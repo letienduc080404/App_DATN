@@ -38,8 +38,8 @@ public class AuthAndSessionSecurityTest {
     }
 
     @Test
-    public void resolveLoggingLevel_disablesBodyLoggingInRelease() {
-        assertEquals(HttpLoggingInterceptor.Level.BODY, ApiClient.resolveLoggingLevel(true));
+    public void resolveLoggingLevel_disablesRequestLoggingInBothBuildTypes() {
+        assertEquals(HttpLoggingInterceptor.Level.NONE, ApiClient.resolveLoggingLevel(true));
         assertEquals(HttpLoggingInterceptor.Level.NONE, ApiClient.resolveLoggingLevel(false));
     }
 
@@ -54,9 +54,9 @@ public class AuthAndSessionSecurityTest {
     }
 
     @Test
-    public void normalizeServerUrl_treatsOnlyRfc1918_172RangeAsHttp() {
-        assertEquals("http://172.16.0.5:9090/", SessionManager.normalizeServerUrl("172.16.0.5:9090"));
-        assertEquals("http://172.31.255.1:9090/", SessionManager.normalizeServerUrl("172.31.255.1:9090"));
+    public void normalizeServerUrl_usesHttpsOutsideAndroidCleartextAllowlist() {
+        assertEquals("https://172.16.0.5:9090/", SessionManager.normalizeServerUrl("172.16.0.5:9090"));
+        assertEquals("https://172.31.255.1:9090/", SessionManager.normalizeServerUrl("172.31.255.1:9090"));
         assertEquals("https://172.15.0.1:9090/", SessionManager.normalizeServerUrl("172.15.0.1:9090"));
         assertEquals("https://172.32.0.1:9090/", SessionManager.normalizeServerUrl("172.32.0.1:9090"));
     }

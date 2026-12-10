@@ -25,6 +25,7 @@ public class ApiClient {
 
     private static volatile Retrofit retrofit = null;
     private static volatile String currentBaseUrl = null;
+    private static volatile String clientToken;
     
     // Sự kiện Auth Error (SingleLiveEvent) để UI có thể observe và chỉ kích hoạt một lần duy nhất khi có lỗi 401 thật
     private static final SingleLiveEvent<Boolean> authErrorEvent = new SingleLiveEvent<>();
@@ -40,10 +41,11 @@ public class ApiClient {
     public static synchronized void resetClient() {
         retrofit = null;
         currentBaseUrl = null;
+        clientToken = null;
     }
 
     public static HttpLoggingInterceptor.Level resolveLoggingLevel(boolean isDebug) {
-        return isDebug ? HttpLoggingInterceptor.Level.BODY : HttpLoggingInterceptor.Level.NONE;
+        return HttpLoggingInterceptor.Level.NONE;
     }
 
     public static Interceptor createAuthInterceptor(SessionAuthBridge authBridge) {
@@ -79,7 +81,7 @@ public class ApiClient {
             // Bắt lỗi 401 Unauthorized (chỉ kích hoạt khi request dùng token phiên đăng nhập hiện tại)
             if (response.code() == 401 && !hasExplicitAuthHeader && authBridge != null) {
                 String curToken = authBridge.getToken();
-                if (curToken != null && !curToken.isEmpty()) {
+                if (curToken != null && ("Bearer " + curToken).equals(newRequest.header("X-Authorization"))) {
                     authBridge.clearSession();
                     authBridge.notifyAuthError();
                 }
@@ -92,22 +94,33 @@ public class ApiClient {
     public static Retrofit getClient(Context context) {
         SessionManager sessionManager = SessionManager.getInstance(context);
         String baseUrl = sessionManager.getServerUrl();
-        if (retrofit == null || !baseUrl.equals(currentBaseUrl)) {
+        if (retrofit == null || !baseUrl.equals(currentBaseUrl) || !java.util.Objects.equals(clientToken, sessionManager.getToken())) {
             synchronized (ApiClient.class) {
                 baseUrl = sessionManager.getServerUrl();
-                if (retrofit == null || !baseUrl.equals(currentBaseUrl)) {
+                if (retrofit == null || !baseUrl.equals(currentBaseUrl) || !java.util.Objects.equals(clientToken, sessionManager.getToken())) {
                     // 1. Logic Auth & ngrok Header Interceptor
+                    final String endpoint = baseUrl;
+                    final String expectedToken = sessionManager.getToken();
                     Interceptor authInterceptor = createAuthInterceptor(new SessionAuthBridge() {
-                        @Override public String getToken() { return sessionManager.getToken(); }
+                        @Override public String getToken() {
+                            return java.util.Objects.equals(expectedToken, sessionManager.getToken()) ? expectedToken : null;
+                        }
                         @Override public void clearSession() { sessionManager.clearSession(); }
                         @Override public void notifyAuthError() { authErrorEvent.postValue(true); }
                     });
 
-                    // 2. Logic Logging Interceptor (chỉ log body ở bản Debug để không lộ mật khẩu/JWT)
+                    // Không ghi thông tin đăng nhập, telemetry hoặc nội dung phản hồi vào Logcat.
                     HttpLoggingInterceptor loggingInterceptor = new HttpLoggingInterceptor();
                     loggingInterceptor.setLevel(resolveLoggingLevel(BuildConfig.DEBUG));
 
                     OkHttpClient client = new OkHttpClient.Builder()
+                            .followRedirects(false)
+                            .addInterceptor(chain -> {
+                                if (!endpoint.equals(sessionManager.getServerUrl())
+                                        || !java.util.Objects.equals(expectedToken, sessionManager.getToken()))
+                                    throw new java.io.IOException("Phiên kết nối đã thay đổi.");
+                                return chain.proceed(chain.request());
+                            })
                             .addInterceptor(loggingInterceptor)
                             .addInterceptor(authInterceptor)
                             .connectTimeout(15, TimeUnit.SECONDS)
@@ -121,6 +134,7 @@ public class ApiClient {
                             .addConverterFactory(GsonConverterFactory.create())
                             .build();
                     currentBaseUrl = baseUrl;
+                    clientToken = expectedToken;
                 }
             }
         }

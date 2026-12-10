@@ -315,29 +315,25 @@ public class AgriRepositoryImpl implements AgriRepository {
 
         try {
             ThingsBoardApi api = getThingsBoardApi();
-            Response<JsonObject> response = api.getTenantDeviceInfos(50, 0, "createdTime", "DESC").execute();
-            if (isSessionStale(epoch)) {
-                return new DeviceSyncResult(DeviceSyncOutcome.SKIPPED, 0);
-            }
-            if (!response.isSuccessful() || response.body() == null) {
-                // Fallback cho ThingsBoard phiên bản cũ không có deviceInfos
-                response = api.getTenantDevices(50, 0).execute();
-                if (isSessionStale(epoch)) {
-                    return new DeviceSyncResult(DeviceSyncOutcome.SKIPPED, 0);
-                }
-            }
-
-            if (!response.isSuccessful() || response.body() == null) {
-                Log.e(TAG, "Lỗi lấy danh sách thiết bị: HTTP " + response.code());
-                return new DeviceSyncResult(DeviceSyncOutcome.API_ERROR, response.code());
-            }
-
-            JsonObject body = response.body();
-            if (!body.has("data") || !body.get("data").isJsonArray()) {
-                return new DeviceSyncResult(DeviceSyncOutcome.API_ERROR, response.code());
-            }
-
-            JsonArray dataArr = body.getAsJsonArray("data");
+            Response<JsonObject> user = api.getCurrentUser().execute();
+            if (!user.isSuccessful() || user.body() == null) return new DeviceSyncResult(DeviceSyncOutcome.API_ERROR, user.code());
+            String role = ThingsBoardParser.getString(user.body(), "authority");
+            boolean customer = "CUSTOMER_USER".equals(role);
+            if (!customer && !"TENANT_ADMIN".equals(role)) return new DeviceSyncResult(DeviceSyncOutcome.API_ERROR, 403);
+            String customerId = customer ? ThingsBoardParser.getString(user.body().getAsJsonObject("customerId"), "id") : null;
+            if (customer && customerId == null) return new DeviceSyncResult(DeviceSyncOutcome.API_ERROR, 403);
+            JsonArray dataArr = new JsonArray();
+            int page = 0;
+            Response<JsonObject> response;
+            do {
+                if (isSessionStale(epoch)) return new DeviceSyncResult(DeviceSyncOutcome.SKIPPED, 0);
+                response = customer ? api.getCustomerDevices(customerId, 100, page).execute()
+                        : api.getTenantDevices(100, page).execute();
+                if (!response.isSuccessful() || response.body() == null || !response.body().has("data"))
+                    return new DeviceSyncResult(DeviceSyncOutcome.API_ERROR, response.code());
+                dataArr.addAll(response.body().getAsJsonArray("data"));
+                page++;
+            } while (response.body().has("hasNext") && response.body().get("hasNext").getAsBoolean());
             List<DeviceEntity> entities = new ArrayList<>();
             List<Long> latestTelemetryTsList = new ArrayList<>();
 
@@ -495,6 +491,7 @@ public class AgriRepositoryImpl implements AgriRepository {
         if (device == null || device.getDeviceId() == null || device.getDeviceId().isEmpty()) {
             return;
         }
+        sessionEpoch.incrementAndGet();
         String displayName = device.getDisplayName();
         sessionManager.setActiveDevice(device.getDeviceId(), displayName, device.isActive(), true);
         activeDeviceNameLiveData.postValue(displayName);
@@ -523,24 +520,16 @@ public class AgriRepositoryImpl implements AgriRepository {
         }
 
         final long epoch = sessionEpoch.get();
+        String deviceId = sessionManager.getActiveDeviceId();
+        String scope = sessionManager.getCacheScope();
+        if (deviceId == null || scope.isEmpty()) {
+            callback.onError("Chọn trạm trước khi điều khiển.");
+            return;
+        }
         executorService.execute(() -> {
-            if (isSessionStale(epoch)) {
-                callback.onError("Phiên đăng nhập đã thay đổi, hủy lệnh điều khiển.");
+            if (isSessionStale(epoch) || !scope.equals(sessionManager.getCacheScope())) {
+                callback.onError("Trạm hoặc phiên đăng nhập đã thay đổi.");
                 return;
-            }
-            String deviceId = sessionManager.getActiveDeviceId();
-            if (deviceId == null || deviceId.trim().isEmpty()) {
-                DeviceSyncResult devResult = syncTenantDevicesInternal(epoch);
-                if (isSessionStale(epoch)) {
-                    callback.onError("Phiên đăng nhập đã thay đổi, hủy lệnh điều khiển.");
-                    return;
-                }
-                deviceId = sessionManager.getActiveDeviceId();
-                if (!isDeviceSyncSuccess(devResult.outcome) || deviceId == null || deviceId.trim().isEmpty()) {
-                    String errMsg = resolveMissingDeviceErrorMessage(devResult.outcome, devResult.httpCode);
-                    callback.onError(errMsg != null ? errMsg : "Chưa có thiết bị IoT nào được chọn để điều khiển.");
-                    return;
-                }
             }
             String deviceName = sessionManager.getActiveDeviceName();
             executeDeviceRpcSync(getThingsBoardApi(), deviceId, deviceName, method, state, callback);
@@ -693,6 +682,9 @@ public class AgriRepositoryImpl implements AgriRepository {
 
         ThingsBoardApi api = getThingsBoardApi();
 
+        String scope = SessionManager.chatScope(sessionManager.getServerUrl(), sessionManager.getToken(), deviceId);
+        if (scope.isEmpty() || !scope.equals(sessionManager.getCacheScope())) return false;
+
         // Cập nhật trạng thái active mới nhất của thiết bị
         JsonArray attrs = fetchAttributesQuietly(api, deviceId);
         if (isSessionStale(epoch)) {
@@ -717,14 +709,16 @@ public class AgriRepositoryImpl implements AgriRepository {
                 Log.d(TAG, "Telemetry nhận từ ThingsBoard cho device " + deviceId + ": " + json.keySet());
 
                 SensorDataEntity entity = ThingsBoardParser.parseSensorData(json);
+                if (!scope.equals(sessionManager.getCacheScope()) || isSessionStale(epoch)) return false;
                 if (entity != null) {
+                    entity.scope = scope;
                     agriDao.replaceSensorData(entity);
-                    syncAlarmsAndThresholdAlerts(api, entity, epoch);
+                    syncAlarmsAndThresholdAlerts(api, entity, json, epoch);
                     return true;
                 } else {
                     // Thiết bị trên server chưa có dữ liệu telemetry -> xóa cache cũ để không hiện dữ liệu giả/cũ
                     agriDao.deleteAllSensorData();
-                    syncAlarmsSync(epoch);
+                    syncAlarmsAndThresholdAlerts(api, null, json, epoch);
                     return true;
                 }
             } else if (response.code() == 404) {
@@ -813,15 +807,35 @@ public class AgriRepositoryImpl implements AgriRepository {
         return null;
     }
 
-    private void syncAlarmsAndThresholdAlerts(ThingsBoardApi api, SensorDataEntity entity, long epoch) {
+    private void syncAlarmsAndThresholdAlerts(ThingsBoardApi api, SensorDataEntity entity, JsonObject telemetry, long epoch) {
         List<AlertEntity> serverAlarms = fetchServerAlarms(api);
         if (isSessionStale(epoch)) {
+            return;
+        }
+        if (telemetry.has("soil_valid") || telemetry.has("water_valid") || telemetry.has("bat_valid")) {
+            com.example.myapp.data.remote.TelemetrySnapshot frame = new com.example.myapp.data.remote.TelemetrySnapshot(telemetry);
+            List<AlertEntity> alerts = serverAlarms == null ? new ArrayList<>() : new ArrayList<>(serverAlarms);
+            if (System.currentTimeMillis() - frame.timestamp <= 900_000L) {
+                addFirmwareAlert(alerts, frame, "water_wire_broken", "Đứt dây cảm biến nước", "DANGER");
+                addFirmwareAlert(alerts, frame, "water_sensor_fault", "Lỗi cảm biến mực nước", "DANGER");
+                addFirmwareAlert(alerts, frame, "alert_moisture_low", "Độ ẩm đất thấp", "WARNING");
+                addFirmwareAlert(alerts, frame, "alert_ph", "pH ngoài ngưỡng", "WARNING");
+                addFirmwareAlert(alerts, frame, "alert_battery_low", "Pin trạm thấp", "WARNING");
+            }
+            agriDao.replaceAllAlerts(alerts);
             return;
         }
         List<AlertEntity> merged = ThresholdAlertEvaluator.mergeAlerts(serverAlarms, entity);
         if (serverAlarms != null || !merged.isEmpty()) {
             agriDao.replaceAllAlerts(merged);
         }
+    }
+
+    private static void addFirmwareAlert(List<AlertEntity> alerts, com.example.myapp.data.remote.TelemetrySnapshot frame,
+            String key, String title, String priority) {
+        if (!frame.alert(key)) return;
+        String time = java.text.DateFormat.getDateTimeInstance().format(new java.util.Date(frame.timestamp(key)));
+        alerts.add(new AlertEntity(title, "Trạm báo: " + title, priority, time));
     }
 
     private void syncAlarmsSync(long epoch) {
@@ -836,7 +850,9 @@ public class AgriRepositoryImpl implements AgriRepository {
 
     private List<AlertEntity> fetchServerAlarms(ThingsBoardApi api) {
         try {
-            Response<JsonObject> res = api.getTenantAlarms(30, 0, "createdTime", "DESC").execute();
+            String deviceId = sessionManager.getActiveDeviceId();
+            if (deviceId == null) return new ArrayList<>();
+            Response<JsonObject> res = api.getEntityAlarms("DEVICE", deviceId, 30, 0, "createdTime", "DESC").execute();
             if (res.isSuccessful() && res.body() != null) {
                 return ThingsBoardParser.parseAlarms(res.body());
             }
@@ -849,7 +865,7 @@ public class AgriRepositoryImpl implements AgriRepository {
     @Override
     public LiveData<SensorData> getLatestSensorData() {
         return Transformations.map(agriDao.getLatestSensorData(), entity -> {
-            if (entity == null) return null;
+            if (entity == null || !sessionManager.getCacheScope().equals(entity.scope)) return null;
             return new SensorData(
                     entity.timestamp,
                     entity.temperature, entity.humidity, entity.phValue,

@@ -22,6 +22,9 @@ public class ChatMessageEntity {
     @NonNull
     public String messageText;
 
+    @androidx.room.ColumnInfo(defaultValue = "0")
+    public boolean includeInPrompt = true;
+
     public boolean isFromUser;
     public long timestamp;
 
