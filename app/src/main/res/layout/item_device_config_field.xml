@@ -1,0 +1,17 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+    <View android:layout_width="match_parent" android:layout_height="1dp" android:layout_marginVertical="12dp"
+        android:background="@color/device_edge" android:importantForAccessibility="no" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:orientation="vertical" android:layout_marginEnd="12dp">
+            <TextView android:id="@+id/field_label" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:textAppearance="?attr/textAppearanceBodyMedium" android:textColor="?attr/colorOnSurface" />
+            <TextView android:id="@+id/field_report" style="@style/DeviceNote" android:layout_marginTop="4dp" />
+        </LinearLayout>
+        <androidx.appcompat.widget.AppCompatEditText android:id="@+id/field_value" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:ems="4" android:minHeight="48dp" android:gravity="center" android:background="@drawable/device_input_bg"
+            android:paddingHorizontal="6dp" android:paddingVertical="6dp" android:inputType="number" android:imeOptions="actionDone"
+            android:textSize="16sp" android:textColor="?attr/colorOnSurface" android:singleLine="true" />
+    </LinearLayout>
+</LinearLayout>

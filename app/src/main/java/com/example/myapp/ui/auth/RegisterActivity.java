@@ -34,19 +34,19 @@ public class RegisterActivity extends AppCompatActivity {
         // Nút Đăng ký
         binding.btnRegister.setOnClickListener(v -> {
             String email = binding.etEmail.getText().toString().trim();
-            String password = binding.etPassword.getText().toString().trim();
-            String confirmPassword = binding.etConfirmPassword.getText().toString().trim();
-            String deviceName = binding.etDeviceName.getText().toString().trim();
+            String password = binding.etPassword.getText().toString();
+            String confirmPassword = binding.etConfirmPassword.getText().toString();
 
             // Validate
-            if (email.isEmpty()) {
-                binding.tilEmail.setError("Vui lòng nhập email");
+            if (!android.util.Patterns.EMAIL_ADDRESS.matcher(email).matches()) {
+                binding.tilEmail.setError("Vui lòng nhập email hợp lệ");
                 return;
             }
             binding.tilEmail.setError(null);
 
-            if (password.isEmpty()) {
-                binding.tilPassword.setError("Vui lòng nhập mật khẩu");
+            if (password.codePointCount(0, password.length()) < 10
+                    || password.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 72) {
+                binding.tilPassword.setError("Dùng ít nhất 10 ký tự, tối đa 72 byte UTF-8");
                 return;
             }
             binding.tilPassword.setError(null);
@@ -57,13 +57,7 @@ public class RegisterActivity extends AppCompatActivity {
             }
             binding.tilConfirmPassword.setError(null);
 
-            if (deviceName.isEmpty()) {
-                binding.tilDeviceName.setError("Vui lòng nhập tên trạm đo");
-                return;
-            }
-            binding.tilDeviceName.setError(null);
-
-            viewModel.register(email, password, deviceName);
+            viewModel.register(email, password);
         });
 
         // Chuyển về Đăng nhập
@@ -83,6 +77,7 @@ public class RegisterActivity extends AppCompatActivity {
                 Toast.makeText(this, "Đăng ký thành công! Vui lòng đăng nhập.", Toast.LENGTH_LONG).show();
                 // Quay về LoginActivity
                 Intent intent = new Intent(this, LoginActivity.class);
+                intent.putExtra("registered_email", binding.etEmail.getText().toString().trim());
                 intent.setFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP);
                 startActivity(intent);
                 finish();

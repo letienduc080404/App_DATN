@@ -30,7 +30,9 @@
         </activity>
         
         <activity android:name=".ui.auth.LoginActivity" />
+        <activity android:name=".ui.auth.DeviceSelectionActivity" />
         <activity android:name=".ui.auth.RegisterActivity" />
+        <activity android:name=".ui.device.DeviceConfigActivity" />
         <activity android:name=".ui.auth.ForgotPasswordActivity" />
 
         <meta-data

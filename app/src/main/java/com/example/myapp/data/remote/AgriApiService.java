@@ -11,9 +11,10 @@ public interface AgriApiService {
     @POST("api/auth/login")
     Call<JsonObject> login(@Body JsonObject loginRequest);
 
-    @POST("api/auth/register")
-    Call<JsonObject> register(@Body JsonObject registerRequest);
+    @POST("agri/accounts/register")
+    Call<JsonObject> register(@Body JsonObject request);
 
-    @POST("api/auth/forgot-password")
-    Call<JsonObject> forgotPassword(@Body JsonObject forgotPasswordRequest);
+    @POST("api/noauth/resetPasswordByEmail")
+    Call<Void> requestPasswordReset(@Body JsonObject request);
+
 }

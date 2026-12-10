@@ -68,7 +68,7 @@ public class DeviceAdapter extends ListAdapter<DeviceStatus, DeviceAdapter.Devic
             binding.tvDeviceName.setText(device.getName());
 
             int batteryPct = device.getBattery();
-            binding.tvBatteryPercent.setText(batteryPct + "%");
+            binding.tvBatteryPercent.setText(batteryPct < 0 ? "—" : batteryPct + "%");
 
             // ── Màu icon pin theo mức pin ──
             int batteryIconColor;
@@ -92,7 +92,7 @@ public class DeviceAdapter extends ListAdapter<DeviceStatus, DeviceAdapter.Devic
                 int activeGreen = ContextCompat.getColor(itemView.getContext(), R.color.agri_primary_green);
                 int activeBg    = ContextCompat.getColor(itemView.getContext(), R.color.accent_green_light);
 
-                binding.tvStatusText.setText("Đang hoạt động");
+                binding.tvStatusText.setText("Có dữ liệu khi đồng bộ");
                 binding.tvStatusText.setTextColor(activeGreen);
                 binding.chipStatusWrapper.setBackgroundTintList(
                         android.content.res.ColorStateList.valueOf(activeBg));
@@ -107,7 +107,7 @@ public class DeviceAdapter extends ListAdapter<DeviceStatus, DeviceAdapter.Devic
                 int errorRed = ContextCompat.getColor(itemView.getContext(), R.color.agri_error_red);
                 int errorBg  = ContextCompat.getColor(itemView.getContext(), R.color.accent_red_light);
 
-                binding.tvStatusText.setText("Mất kết nối");
+                binding.tvStatusText.setText("Số đo đã cũ");
                 binding.tvStatusText.setTextColor(errorRed);
                 binding.chipStatusWrapper.setBackgroundTintList(
                         android.content.res.ColorStateList.valueOf(errorBg));

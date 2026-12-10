@@ -4,6 +4,9 @@ package com.example.myapp.domain.model;
  * Model chứa các thông số cảm biến nông nghiệp.
  */
 public class SensorData {
+    private long timestamp;
+    public long getTimestamp() { return timestamp; }
+    public void setTimestamp(long value) { timestamp = value; }
     private double temperature;  // Nhiệt độ (°C)
     private double humidity;     // Độ ẩm (%)
     private double phValue;      // Độ pH

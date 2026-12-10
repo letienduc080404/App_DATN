@@ -34,6 +34,24 @@ public class MainActivity extends AppCompatActivity {
 
     private ActivityMainBinding binding;
     private SessionManager sessionManager;
+    private final android.os.Handler refreshHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable refresh = new Runnable() {
+        @Override public void run() {
+            if (sessionManager != null && sessionManager.isLoggedIn()) {
+                com.example.myapp.data.repository.AgriRepositoryImpl.getInstance(MainActivity.this).syncDataFromThingsBoard();
+                refreshHandler.postDelayed(this, 30000);
+            }
+        }
+    };
+
+    @Override protected void onStart() {
+        super.onStart();
+        refreshHandler.postDelayed(refresh, 30000);
+    }
+    @Override protected void onStop() {
+        refreshHandler.removeCallbacks(refresh);
+        super.onStop();
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -45,10 +63,19 @@ public class MainActivity extends AppCompatActivity {
             navigateToLogin();
             return;
         }
+        if (new com.example.myapp.data.local.ServerSettings(this).getDeviceId().isEmpty()) {
+            startActivity(new Intent(this, com.example.myapp.ui.auth.DeviceSelectionActivity.class));
+            finish(); return;
+        }
 
         // Khởi tạo ViewBinding
         binding = ActivityMainBinding.inflate(getLayoutInflater());
         setContentView(binding.getRoot());
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(binding.getRoot(), (view, insets) -> {
+            androidx.core.graphics.Insets bars = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars());
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            return insets;
+        });
 
         // Hiển thị Fragment mặc định (Dashboard) khi lần đầu chạy app
         if (savedInstanceState == null) {
@@ -57,6 +84,7 @@ public class MainActivity extends AppCompatActivity {
 
         // Lên lịch đồng bộ ngầm định kỳ (15 phút/lần)
         setupBackgroundSync();
+        com.example.myapp.data.repository.AgriRepositoryImpl.getInstance(this).syncDataFromThingsBoard();
 
         // Thiết lập sự kiện chọn item trên BottomNavigationView
         binding.bottomNavigation.setOnItemSelectedListener(item -> {
@@ -125,11 +153,7 @@ public class MainActivity extends AppCompatActivity {
         // 1. Xóa token / session
         sessionManager.clearSession();
 
-        // 2. Xóa toàn bộ cache Room Database trên background thread
-        ExecutorService executor = Executors.newSingleThreadExecutor();
-        executor.execute(() -> {
-            AppDatabase.getDatabase(getApplicationContext()).clearAllTables();
-        });
+        // Cache is isolated by server, account and selected device. Old requests write only their own cache.
 
         // 3. Hủy WorkManager sync
         WorkManager.getInstance(this).cancelUniqueWork("AgriSyncWork");

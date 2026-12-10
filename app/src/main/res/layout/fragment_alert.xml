@@ -193,7 +193,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
-            android:text="Không có cảnh báo nào"
+            android:text="Chưa có cờ cảnh báo trong bản đệm"
             android:textColor="@color/text_primary"
             android:textSize="18sp"
             android:textStyle="bold" />
@@ -203,7 +203,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
             android:gravity="center"
-            android:text="Hệ thống đang hoạt động bình thường"
+            android:text="Không có dữ liệu cảnh báo không đồng nghĩa trạm đang an toàn. Kiểm tra thời gian đồng bộ."
             android:textColor="@color/text_secondary"
             android:textSize="14sp" />
 

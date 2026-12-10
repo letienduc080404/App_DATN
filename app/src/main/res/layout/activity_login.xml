@@ -9,6 +9,16 @@
     android:background="@color/modern_background"
     android:fitsSystemWindows="true">
 
+    <com.google.android.material.button.MaterialButton
+        android:id="@+id/btn_server"
+        style="@style/Widget.Material3.Button.TextButton"
+        android:layout_width="wrap_content"
+        android:layout_height="48dp"
+        android:text="Server"
+        android:layout_marginEnd="12dp"
+        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintEnd_toEndOf="parent" />
+
     <!-- === LOGO: AgriGuard IoT Official Logo === -->
     <ImageView
         android:id="@+id/iv_logo"

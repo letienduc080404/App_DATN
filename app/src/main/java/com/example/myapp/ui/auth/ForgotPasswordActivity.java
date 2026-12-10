@@ -34,8 +34,8 @@ public class ForgotPasswordActivity extends AppCompatActivity {
         binding.btnSendCode.setOnClickListener(v -> {
             String email = binding.etEmail.getText().toString().trim();
 
-            if (email.isEmpty()) {
-                binding.tilEmail.setError("Vui lòng nhập email");
+            if (!android.util.Patterns.EMAIL_ADDRESS.matcher(email).matches()) {
+                binding.tilEmail.setError("Vui lòng nhập email hợp lệ");
                 return;
             }
             binding.tilEmail.setError(null);
@@ -51,14 +51,14 @@ public class ForgotPasswordActivity extends AppCompatActivity {
         // Loading state
         viewModel.isLoading().observe(this, isLoading -> {
             binding.btnSendCode.setEnabled(!isLoading);
-            binding.btnSendCode.setText(isLoading ? "Đang gửi..." : "GỬI MÃ XÁC NHẬN");
+            binding.btnSendCode.setText(isLoading ? "Đang gửi..." : "GỬI LIÊN KẾT");
         });
 
         // Gửi thành công
         viewModel.getForgotPasswordResult().observe(this, result -> {
             if ("OK".equals(result)) {
                 Toast.makeText(this,
-                        "Mã xác nhận đã được gửi đến email của bạn!",
+                        "Nếu email đã đăng ký, hãy kiểm tra thư để đặt lại mật khẩu.",
                         Toast.LENGTH_LONG).show();
                 finish();
             }

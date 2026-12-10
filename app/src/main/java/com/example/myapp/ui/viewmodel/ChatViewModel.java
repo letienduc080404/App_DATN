@@ -141,16 +141,16 @@ public class ChatViewModel extends AndroidViewModel {
 
         if (lower.contains("bật máy bơm") || lower.contains("mở máy bơm") || lower.contains("tưới nước")) {
             Log.d(TAG, "Lệnh giọng nói: Bật máy bơm");
-            return "Đã nhận lệnh giọng nói: [Bật máy bơm]. Tôi đang kích hoạt hệ thống máy bơm tưới cho bác Sáu!";
+            return "App đang ở chế độ chỉ đọc. Chưa gửi lệnh điều khiển máy bơm.";
         } else if (lower.contains("tắt máy bơm") || lower.contains("khóa máy bơm") || lower.contains("ngừng tưới")) {
             Log.d(TAG, "Lệnh giọng nói: Tắt máy bơm");
-            return "Đã nhận lệnh giọng nói: [Tắt máy bơm]. Hệ thống máy bơm đã được tắt an toàn.";
+            return "App đang ở chế độ chỉ đọc. Chưa gửi lệnh điều khiển máy bơm.";
         } else if (lower.contains("bật đèn") || lower.contains("mở đèn")) {
             Log.d(TAG, "Lệnh giọng nói: Bật đèn");
-            return "Đã nhận lệnh giọng nói: [Bật chiếu sáng]. Đèn ruộng đã được bật.";
+            return "App đang ở chế độ chỉ đọc. Chưa gửi lệnh điều khiển đèn.";
         } else if (lower.contains("tắt đèn") || lower.contains("khóa đèn")) {
             Log.d(TAG, "Lệnh giọng nói: Tắt đèn");
-            return "Đã nhận lệnh giọng nói: [Tắt chiếu sáng]. Đèn ruộng đã tắt.";
+            return "App đang ở chế độ chỉ đọc. Chưa gửi lệnh điều khiển đèn.";
         }
 
         return null; // Không phải câu lệnh điều khiển -> Chuyển cho Gemini AI trả lời
@@ -333,7 +333,10 @@ public class ChatViewModel extends AndroidViewModel {
         StringBuilder prompt = new StringBuilder();
 
         if (latestSensorData != null) {
-            prompt.append("=== DỮ LIỆU CẢM BIẾN THỰC TẾ TỪ RUỘNG (cập nhật mới nhất) ===\n");
+            prompt.append("=== BẢN ĐỆM DỮ LIỆU CẢM BIẾN ===\n");
+            prompt.append("Thời gian mẫu: ").append(new java.util.Date(latestSensorData.timestamp)).append('\n');
+            prompt.append("Tuổi dữ liệu (phút): ").append(Math.max(0, (System.currentTimeMillis() - latestSensorData.timestamp) / 60000)).append('\n');
+            prompt.append("Giá trị null là thiếu/không hợp lệ, không được coi là 0. Không khẳng định số đo cũ là tình trạng hiện tại. App chỉ đọc, không điều khiển thiết bị.\n");
             prompt.append(String.format("- Nhiệt độ: %.1f°C\n", latestSensorData.temperature));
             prompt.append(String.format("- Độ ẩm: %.1f%%\n", latestSensorData.humidity));
             prompt.append(String.format("- Độ pH: %.1f\n", latestSensorData.phValue));

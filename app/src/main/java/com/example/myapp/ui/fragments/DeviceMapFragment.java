@@ -79,6 +79,7 @@ public class DeviceMapFragment extends Fragment implements OnMapReadyCallback {
 
     @Override
     public void onMapReady(@NonNull GoogleMap googleMap) {
+        if (!isAdded() || binding == null) return;
         mMap = googleMap;
 
         // Bật My Location button chỉ khi đã có quyền — tránh SecurityException API 37
@@ -133,7 +134,7 @@ public class DeviceMapFragment extends Fragment implements OnMapReadyCallback {
         boolean shouldAnimateCamera = markerCache.isEmpty(); // Chỉ animate lần đầu
 
         for (DeviceStatus device : devices) {
-            if (device.getLatitude() == 0.0 && device.getLongitude() == 0.0) {
+            if (!Double.isFinite(device.getLatitude()) || !Double.isFinite(device.getLongitude())) {
                 Log.w(TAG, "Bỏ qua device không có tọa độ: " + device.getName());
                 continue;
             }
@@ -143,8 +144,8 @@ public class DeviceMapFragment extends Fragment implements OnMapReadyCallback {
             float markerColor = device.isActive()
                     ? BitmapDescriptorFactory.HUE_GREEN
                     : BitmapDescriptorFactory.HUE_RED;
-            String snippet = "Pin: " + device.getBattery() + "% — "
-                    + (device.isActive() ? "Hoạt động tốt" : "Đang mất kết nối");
+            String snippet = "Pin: " + (device.getBattery() < 0 ? "chưa có dữ liệu" : device.getBattery() + "%") + " — "
+                    + (device.isActive() ? "Vị trí lưu khi đồng bộ" : "Vị trí cũ");
 
             Marker existingMarker = markerCache.get(device.getName());
             if (existingMarker != null) {
@@ -179,7 +180,7 @@ public class DeviceMapFragment extends Fragment implements OnMapReadyCallback {
         // Animate camera về marker đầu tiên chỉ khi lần đầu tải (không gây giật khi update)
         if (shouldAnimateCamera && !devices.isEmpty()) {
             for (DeviceStatus device : devices) {
-                if (device.getLatitude() != 0.0 || device.getLongitude() != 0.0) {
+                if (Double.isFinite(device.getLatitude()) && Double.isFinite(device.getLongitude())) {
                     mMap.animateCamera(CameraUpdateFactory.newLatLngZoom(
                             new LatLng(device.getLatitude(), device.getLongitude()), 15f));
                     break;

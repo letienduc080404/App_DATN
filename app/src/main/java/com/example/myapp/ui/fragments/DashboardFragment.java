@@ -39,6 +39,16 @@ public class DashboardFragment extends Fragment {
         viewModel = new ViewModelProvider(this).get(DashboardViewModel.class);
 
         setupCardStyles();
+        binding.btnDeviceConfig.setOnClickListener(v -> startActivity(new android.content.Intent(requireContext(),
+                com.example.myapp.ui.device.DeviceConfigActivity.class)));
+        binding.tvTitleHeader.setText(new com.example.myapp.data.local.ServerSettings(requireContext()).getDeviceName());
+        binding.tvSubtitleHeader.setText("Chạm tên trạm để đổi · chạm trạng thái để đồng bộ");
+        binding.tvTitleHeader.setOnClickListener(v -> startActivity(new android.content.Intent(requireContext(),
+                com.example.myapp.ui.auth.DeviceSelectionActivity.class)));
+        com.example.myapp.data.repository.AgriRepositoryImpl repository =
+                com.example.myapp.data.repository.AgriRepositoryImpl.getInstance(requireContext());
+        binding.chipStatus.setOnClickListener(v -> repository.syncDataFromThingsBoard());
+        repository.getSyncStatus().observe(getViewLifecycleOwner(), text -> binding.chipStatus.setText(text));
         observeViewModel();
 
         // Không cần gọi fetchData() nữa vì dữ liệu tự động cập nhật từ Room
@@ -102,16 +112,29 @@ public class DashboardFragment extends Fragment {
     }
 
     private void updateUI(SensorData data) {
-        if (data == null) return;
+        if (data == null) {
+            ItemSensorCardBinding[] cards = {binding.cardHumidity, binding.cardPh, binding.cardWaterLevel,
+                    binding.cardTemp, binding.cardN, binding.cardP, binding.cardK, binding.cardEc};
+            for (ItemSensorCardBinding card : cards) card.tvValue.setText("—");
+            binding.tvLastUpdate.setText("Chưa có số đo từ server");
+            return;
+        }
 
-        binding.cardHumidity.tvValue.setText(String.valueOf(data.getHumidity()));
-        binding.cardPh.tvValue.setText(String.valueOf(data.getPhValue()));
-        binding.cardWaterLevel.tvValue.setText(String.valueOf(data.getWaterLevel()));
-        binding.cardTemp.tvValue.setText(String.valueOf(data.getTemperature()));
-        binding.cardN.tvValue.setText(String.valueOf(data.getNitrogen()));
-        binding.cardP.tvValue.setText(String.valueOf(data.getPhosphorus()));
-        binding.cardK.tvValue.setText(String.valueOf(data.getPotassium()));
-        binding.cardEc.tvValue.setText(String.valueOf(data.getEcValue()));
+        binding.cardHumidity.tvValue.setText(format(data.getHumidity()));
+        binding.cardPh.tvValue.setText(format(data.getPhValue()));
+        binding.cardWaterLevel.tvValue.setText(format(data.getWaterLevel()));
+        binding.cardTemp.tvValue.setText(format(data.getTemperature()));
+        binding.cardN.tvValue.setText(format(data.getNitrogen()));
+        binding.cardP.tvValue.setText(format(data.getPhosphorus()));
+        binding.cardK.tvValue.setText(format(data.getPotassium()));
+        binding.cardEc.tvValue.setText(format(data.getEcValue()));
+        String date = new java.text.SimpleDateFormat("dd/MM HH:mm:ss", java.util.Locale.getDefault())
+                .format(new java.util.Date(data.getTimestamp()));
+        binding.tvLastUpdate.setText("Số đo: " + date
+                + (System.currentTimeMillis() - data.getTimestamp() > 900000 ? " · đã cũ" : ""));
+    }
+    private String format(double value) {
+        return Double.isFinite(value) ? String.format(java.util.Locale.getDefault(), "%.1f", value) : "—";
     }
 
     @Override

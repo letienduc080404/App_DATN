@@ -1,0 +1,52 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto"
+    style="@style/DevicePage" android:orientation="vertical" android:focusableInTouchMode="true">
+    <ScrollView android:id="@+id/config_scroll" android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_weight="1" android:fillViewport="true" android:clipToPadding="false">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical"
+            android:paddingBottom="16dp" android:descendantFocusability="beforeDescendants" android:focusableInTouchMode="true">
+            <include android:id="@+id/header" layout="@layout/device_page_header" />
+            <com.google.android.material.button.MaterialButton android:id="@+id/change_device" style="@style/Widget.Material3.Button.TextButton"
+                android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_gravity="end"
+                android:layout_marginEnd="16dp" android:text="@string/config_device_change" />
+            <com.google.android.material.tabs.TabLayout android:id="@+id/config_tabs"
+                android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginHorizontal="16dp"
+                app:tabMode="fixed" app:tabGravity="fill" />
+            <LinearLayout android:id="@+id/comparison" style="@style/DeviceSection" android:visibility="gone">
+                <TextView style="@style/DeviceSectionTitle" android:text="@string/config_reference" />
+                <TextView style="@style/DeviceNote" android:layout_marginTop="8dp" android:text="@string/config_gps_note" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/timing_group" style="@style/DeviceSection">
+                <TextView style="@style/DeviceSectionTitle" android:text="@string/device_timing" />
+                <com.google.android.material.button.MaterialButton android:id="@+id/use_defaults" style="@style/DeviceSecondary"
+                    android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="6dp"
+                    android:text="@string/config_defaults" />
+                <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="14dp"
+                    android:textAppearance="?attr/textAppearanceBodyMedium" android:textColor="?attr/colorOnSurface"
+                    android:labelFor="@id/modes" android:text="@string/device_mode_label" />
+                <FrameLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp"
+                    android:background="@drawable/device_input_bg">
+                    <androidx.appcompat.widget.AppCompatSpinner android:id="@+id/modes" android:layout_width="match_parent"
+                        android:layout_height="wrap_content" android:minHeight="48dp" android:spinnerMode="dropdown" />
+                </FrameLayout>
+                <TextView android:id="@+id/mode_report" style="@style/DeviceNote" android:layout_marginTop="6dp" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/alarm_group" style="@style/DeviceSection">
+                <TextView style="@style/DeviceSectionTitle" android:text="@string/device_alarm" />
+            </LinearLayout>
+            <LinearLayout android:id="@+id/gps_group" style="@style/DeviceSection">
+                <TextView style="@style/DeviceSectionTitle" android:text="@string/device_gps" />
+            </LinearLayout>
+        </LinearLayout>
+    </ScrollView>
+    <LinearLayout style="@style/DeviceFooter" android:orientation="vertical">
+        <TextView android:id="@+id/config_status" style="@style/DeviceNote" android:layout_marginBottom="4dp"
+            android:text="@string/device_loading" android:accessibilityLiveRegion="polite" />
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
+            <com.google.android.material.button.MaterialButton android:id="@+id/reload" style="@style/DeviceSecondary"
+                android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/device_reload" />
+            <com.google.android.material.button.MaterialButton android:id="@+id/save" android:layout_width="0dp" android:layout_height="wrap_content"
+                android:layout_marginStart="12dp" android:layout_weight="1" android:minHeight="48dp" android:textAllCaps="false"
+                android:text="@string/device_save" app:cornerRadius="16dp" />
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

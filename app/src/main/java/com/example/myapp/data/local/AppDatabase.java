@@ -11,20 +11,23 @@ import com.example.myapp.data.local.entities.AlertEntity;
 import com.example.myapp.data.local.entities.DeviceEntity;
 import com.example.myapp.data.local.entities.SensorDataEntity;
 
-@Database(entities = {SensorDataEntity.class, AlertEntity.class, DeviceEntity.class}, version = 3)
+@Database(entities = {SensorDataEntity.class, AlertEntity.class, DeviceEntity.class}, version = 4, exportSchema = false)
 public abstract class AppDatabase extends RoomDatabase {
     private static volatile AppDatabase INSTANCE;
+    private static String instanceScope;
 
     public abstract AgriDao agriDao();
 
-    public static AppDatabase getDatabase(final Context context) {
-        if (INSTANCE == null) {
+    public static synchronized AppDatabase getDatabase(final Context context) {
+        String scope = SessionManager.getInstance(context).getCacheScope();
+        if (INSTANCE == null || !scope.equals(instanceScope)) {
             synchronized (AppDatabase.class) {
-                if (INSTANCE == null) {
+                if (INSTANCE == null || !scope.equals(instanceScope)) {
                     INSTANCE = Room.databaseBuilder(context.getApplicationContext(),
-                                    AppDatabase.class, "agri_guard_db")
+                                    AppDatabase.class, "agri_cache_" + scope)
                             .fallbackToDestructiveMigration()
                             .build();
+                    instanceScope = scope;
                 }
             }
         }

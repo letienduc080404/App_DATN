@@ -55,6 +55,7 @@ public class AlertFragment extends Fragment {
             if (alerts != null) {
                 // PERF: ListAdapter.submitList() kích hoạt DiffUtil trên background thread
                 adapter.submitList(alerts);
+                binding.layoutEmpty.setVisibility(alerts.isEmpty() ? View.VISIBLE : View.GONE);
             }
         });
     }

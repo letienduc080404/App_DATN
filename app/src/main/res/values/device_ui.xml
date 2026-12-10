@@ -1,0 +1,72 @@
+<resources>
+    <color name="device_page">@color/modern_background</color>
+    <color name="device_surface">@color/modern_card</color>
+    <color name="device_edge">#DCE5DD</color>
+    <color name="device_input">#F5F8F4</color>
+    <color name="device_action">@color/agri_primary_green</color>
+    <string name="device_picker_title">Chọn thiết bị</string>
+    <string name="device_picker_loading">Đang tải danh sách trạm…</string>
+    <string name="device_picker_title_error">Chưa tải được danh sách trạm</string>
+    <string name="device_picker_count">%1$d trạm được cấp quyền</string>
+    <string name="device_picker_empty">Tài khoản chưa có thiết bị được cấp quyền.</string>
+    <string name="device_login_return">Về đăng nhập</string>
+    <string name="device_config_title">Cấu hình thiết bị</string>
+    <string name="device_close">Đóng</string>
+    <string name="device_timing">Chế độ và lịch đo</string>
+    <string name="config_edit">Điều chỉnh</string>
+    <string name="config_compare">Đối chiếu thông số</string>
+    <string name="config_device_change">Đổi thiết bị</string>
+    <string name="config_defaults">Điền mặc định</string>
+    <string name="config_reference">Mặc định của firmware 1.1.2</string>
+    <string name="config_gps_note">GPS chờ tối đa 180 giây ở lần đầu. Sau khi đã có fix, mặc định chờ 45 giây khi thức lại.</string>
+    <string name="config_field_hint">%1$d–%2$d · mặc định %3$s</string>
+    <string name="config_compare_values">Mặc định: %1$s\nĐã lưu trên ThingsBoard: %2$s\nBo đã báo: %3$s</string>
+    <string name="device_alarm">Ngưỡng cảnh báo</string>
+    <string name="device_gps">Định vị GPS</string>
+    <string name="device_mode_label">Chế độ hoạt động</string>
+    <string name="device_save">Lưu cấu hình</string>
+    <string name="device_reload">Tải lại</string>
+    <string name="device_loading">Đang đọc cấu hình…</string>
+    <string name="device_range">%1$d–%2$d</string>
+
+    <style name="DevicePage">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">match_parent</item>
+        <item name="android:orientation">vertical</item>
+        <item name="android:background">@color/device_page</item>
+    </style>
+    <style name="DeviceSection">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginHorizontal">16dp</item>
+        <item name="android:layout_marginTop">12dp</item>
+        <item name="android:orientation">vertical</item>
+        <item name="android:background">@drawable/device_card</item>
+        <item name="android:padding">16dp</item>
+    </style>
+    <style name="DeviceSectionTitle" parent="TextAppearance.Material3.TitleMedium">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:textColor">?attr/colorOnSurface</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+    <style name="DeviceNote" parent="TextAppearance.Material3.BodySmall">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:textColor">?attr/colorOnSurfaceVariant</item>
+    </style>
+    <style name="DeviceFooter">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:background">@color/device_surface</item>
+        <item name="android:paddingHorizontal">16dp</item>
+        <item name="android:paddingVertical">8dp</item>
+    </style>
+    <style name="DeviceSecondary" parent="Widget.Material3.Button.OutlinedButton">
+        <item name="android:minHeight">48dp</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="cornerRadius">16dp</item>
+        <item name="strokeColor">@color/device_edge</item>
+        <item name="android:textColor">@color/device_action</item>
+    </style>
+</resources>

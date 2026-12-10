@@ -5,12 +5,12 @@ plugins {
 
 android {
     namespace = "com.example.myapp"
-    compileSdk = 37
+    compileSdk = 35
 
     defaultConfig {
         applicationId = "com.example.myapp"
         minSdk = 26  // Nâng lên API 26 (Android O) — bắt buộc cho Guava MethodHandle (dùng bởi google-genai SDK)
-        targetSdk = 37
+        targetSdk = 35
         versionCode = 1
         versionName = "1.0"
 

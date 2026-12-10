@@ -43,4 +43,7 @@ public interface AgriDao {
 
     @Query("DELETE FROM devices")
     void deleteAllDevices();
+
+    @Query("DELETE FROM sensor_data WHERE timestamp NOT IN (SELECT timestamp FROM sensor_data ORDER BY timestamp DESC LIMIT 1000)")
+    void pruneSensorHistory();
 }

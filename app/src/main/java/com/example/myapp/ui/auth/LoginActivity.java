@@ -26,6 +26,13 @@ public class LoginActivity extends AppCompatActivity {
         viewModel = new ViewModelProvider(this).get(AuthViewModel.class);
 
         setupListeners();
+        binding.btnServer.setOnClickListener(v -> showServerSettings());
+        binding.tvFormSubtitle.setText("Dùng cùng tài khoản với ThingsBoard");
+        String registeredEmail = getIntent().getStringExtra("registered_email");
+        if (registeredEmail != null) {
+            binding.etEmail.setText(registeredEmail);
+            binding.etPassword.requestFocus();
+        }
         observeViewModel();
     }
 
@@ -33,7 +40,7 @@ public class LoginActivity extends AppCompatActivity {
         // Nút Đăng nhập
         binding.btnLogin.setOnClickListener(v -> {
             String email = binding.etEmail.getText().toString().trim();
-            String password = binding.etPassword.getText().toString().trim();
+            String password = binding.etPassword.getText().toString();
 
             // Validate đầu vào
             if (email.isEmpty()) {
@@ -73,7 +80,7 @@ public class LoginActivity extends AppCompatActivity {
         viewModel.getLoginResult().observe(this, result -> {
             if ("OK".equals(result)) {
                 Toast.makeText(this, "Đăng nhập thành công!", Toast.LENGTH_SHORT).show();
-                Intent intent = new Intent(this, MainActivity.class);
+                Intent intent = new Intent(this, DeviceSelectionActivity.class);
                 intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
                 startActivity(intent);
                 finish();
@@ -86,5 +93,26 @@ public class LoginActivity extends AppCompatActivity {
                 Toast.makeText(this, error, Toast.LENGTH_LONG).show();
             }
         });
+    }
+
+    private void showServerSettings() {
+        com.example.myapp.data.local.ServerSettings settings = new com.example.myapp.data.local.ServerSettings(this);
+        android.widget.EditText field = new android.widget.EditText(this);
+        field.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        field.setSingleLine(true);
+        field.setText(settings.getUrl());
+        androidx.appcompat.app.AlertDialog dialog = new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+                .setTitle("Server ThingsBoard chính")
+                .setMessage("Nhập URL HTTPS ngrok. Nếu tunnel đổi địa chỉ, cập nhật tại đây.")
+                .setView(field).setNegativeButton("Hủy", null).setPositiveButton("Lưu", null).create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(-1).setOnClickListener(v -> {
+            try {
+                String previous = settings.getUrl();
+                settings.setUrl(field.getText().toString());
+                if (!previous.equals(settings.getUrl())) com.example.myapp.data.local.SessionManager.getInstance(this).clearSession();
+                dialog.dismiss();
+            } catch (IllegalArgumentException e) { field.setError(e.getMessage()); }
+        }));
+        dialog.show();
     }
 }
