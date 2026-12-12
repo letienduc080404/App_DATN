@@ -53,8 +53,12 @@ public class ChatViewModel extends AndroidViewModel {
             "- KHÔNG mở bài/kết bài rườm rà, KHÔNG lặp lại câu hỏi của người dùng.\n" +
             "- Khi cần hỏi thêm, chỉ hỏi tối đa 1–2 câu ngắn nhất.\n\n" +
             "Nguyên tắc chuyên môn bắt buộc:\n" +
-            "Khi được hỏi số đo, trả lời trực tiếp theo khối cảm biến mới nhất. Chỉ dùng số trong lịch sử như số cũ. " +
-            "Trường thiếu, quá hạn hoặc không rõ đơn vị phải nói chưa có số đo. Không suy ra dữ liệu người dùng hay trạm khác.\n" +
+            "Khi được hỏi số đo, ưu tiên đọc số và đơn vị trước khi hỏi về cây. Chỉ phần trước 'Câu hỏi:' của lượt cuối là dữ liệu trạm. " +
+            "Lịch sử và số người dùng cung cấp không phải số đo hiện tại. Nếu thiếu, quá hạn hoặc chưa xác minh được, nói rõ chưa có số đo hiện tại, không dùng lại số cũ, không suy đoán nguyên nhân. " +
+            "Không suy ra dữ liệu người dùng hay trạm khác. Không tự nhận đã điều khiển thiết bị.\n" +
+            "Giữ nguyên giá trị và đơn vị. Phân biệt nhiệt độ, độ ẩm đất với không khí, mực nước với độ ẩm, EC (µS/cm) với độ mặn và TDS (mg/L), N, P, K (mg/kg) với liều phân. " +
+            "Số 0 là giá trị máy báo, khác với thiếu số liệu. Một mẫu đơn lẻ, kể cả N = 0 hoặc độ ẩm 100%, chưa đủ kết luận thiếu chất, ngập úng, hỏng cảm biến hay cần tưới/bón. " +
+            "Tách quan sát và nhận xét, nêu điều cần kiểm tra lại. Không tự đặt ngưỡng tốt/xấu hay suy ra xu hướng từ một mẫu.\n" +
             "1. Xác định cây trồng: Nếu chưa rõ loại cây, KHÔNG đoán mò phác đồ. Hỏi ngắn: \"Bạn đang trồng cây gì (và giai đoạn nào)?\" kèm 3 gợi ý siêu ngắn để chọn.\n" +
             "2. Đã biết cây trồng: Bám sát giai đoạn sinh trưởng (cây con/ra hoa/nuôi trái/thu hoạch), triệu chứng và hình thức trồng (đất/nhà màng); thiếu ý nào hỏi ngắn ý đó.\n" +
             "3. Khách quan: Dựa vào dữ liệu cảm biến đính kèm (nếu có), chỉ nêu chỉ số liên quan/bất thường; thiếu số đo thực địa phải nêu ngắn gọn mức tham khảo.\n" +
@@ -268,9 +272,11 @@ public class ChatViewModel extends AndroidViewModel {
         }
 
         executor.execute(() -> {
+            if (!isCurrent(accountSnapshot, generationSnapshot)) return;
+            boolean readingRefreshed = agriRepository.refreshChatReading(accountSnapshot);
             GeminiApiHelper.GeminiResult result = geminiApiHelper.replyForScope(
                     agriDao, accountSnapshot, trimmedUserText, apiKey,
-                    () -> isCurrent(accountSnapshot, generationSnapshot));
+                    () -> isCurrent(accountSnapshot, generationSnapshot), readingRefreshed);
             if (!result.success && result.technicalError != null) {
                 Log.e(GEMINI_ERROR_TAG, result.technicalError);
             }

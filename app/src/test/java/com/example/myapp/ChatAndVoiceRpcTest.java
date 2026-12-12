@@ -149,6 +149,33 @@ public class ChatAndVoiceRpcTest {
     }
 
     @Test
+    public void timeoutTriesAnotherModelAndReadsOnlyVisibleParts() {
+        OkHttpClient client = createMockHttpClient((request, attempt) -> {
+            if (attempt == 0) throw new SocketTimeoutException("timeout");
+            return buildJsonResponse(request, 200, "{\"candidates\":[{\"content\":{\"parts\":["
+                    + "{\"thought\":true,\"text\":\"hidden\"},{\"text\":\"EC: \"},{\"text\":\"166 µS/cm\"}]}}]}");
+        });
+        GeminiApiHelper helper = new GeminiApiHelper(client, new String[]{"primary", "backup"});
+        GeminiApiHelper.GeminiResult result = helper.generateReply(
+                ChatViewModel.SYSTEM_INSTRUCTION, null, "EC?", null, "fake-key");
+        assertTrue(result.success);
+        assertEquals("backup", result.usedModel);
+        assertEquals(2, result.attemptCount);
+        assertEquals("EC: 166 µS/cm", result.message);
+    }
+
+    @Test
+    public void repeatedTimeoutStopsAfterOneRetry() {
+        OkHttpClient client = createMockHttpClient((request, attempt) -> {
+            throw new SocketTimeoutException("timeout");
+        });
+        GeminiApiHelper.GeminiResult result = new GeminiApiHelper(client, GeminiApiHelper.DEFAULT_MODELS)
+                .generateReply(ChatViewModel.SYSTEM_INSTRUCTION, null, "pH?", null, "fake-key");
+        assertFalse(result.success);
+        assertEquals(2, result.attemptCount);
+    }
+
+    @Test
     public void geminiApiHelper_stopsImmediatelyOnFirstIOException() {
         AtomicInteger callCount = new AtomicInteger(0);
         OkHttpClient client = createMockHttpClient((req, idx) -> {
@@ -225,7 +252,7 @@ public class ChatAndVoiceRpcTest {
         assertEquals(2, retryCalls.get());
         assertEquals("secret-gemini-key", capturedApiKey.get());
 
-        // HTTP 401 phải dừng ngay, không lặp 8 model
+        // HTTP 401 phải dừng ngay.
         AtomicInteger authFailCalls = new AtomicInteger(0);
         OkHttpClient authFailClient = createMockHttpClient((req, idx) -> {
             authFailCalls.incrementAndGet();

@@ -15,6 +15,7 @@ import com.example.myapp.data.local.entities.DeviceEntity;
 import com.example.myapp.data.local.entities.SensorDataEntity;
 import com.example.myapp.data.remote.ApiClient;
 import com.example.myapp.data.remote.SingleLiveEvent;
+import com.example.myapp.data.remote.TelemetrySnapshot;
 import com.example.myapp.data.remote.ThingsBoardApi;
 import com.example.myapp.data.remote.ThingsBoardParser;
 import com.example.myapp.domain.model.AlertMessage;
@@ -35,6 +36,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
@@ -613,6 +615,34 @@ public class AgriRepositoryImpl implements AgriRepository {
     public boolean syncDataSync() {
         final long epoch = sessionEpoch.get();
         return runOnExecutorSync(() -> syncDataSyncInternal(false, epoch), false);
+    }
+
+    // Dashboard polling stops while chat is visible. Fetch only the latest telemetry,
+    // without refreshing alarms or changing the selected station.
+    @Override
+    public boolean refreshChatReading(String scope) {
+        final long epoch = sessionEpoch.get();
+        return runOnExecutorSync(() -> {
+            String deviceId = sessionManager.getActiveDeviceId();
+            if (deviceId == null || scope == null || scope.isEmpty() || isSessionStale(epoch)
+                    || !scope.equals(sessionManager.getCacheScope())) return false;
+
+            retrofit2.Call<JsonObject> request = getThingsBoardApi()
+                    .getLatestTelemetry(ENTITY_TYPE, deviceId, TelemetrySnapshot.KEYS);
+            request.timeout().timeout(6, TimeUnit.SECONDS);
+            try {
+                Response<JsonObject> response = request.execute();
+                if (!response.isSuccessful() || response.body() == null) return false;
+                SensorDataEntity row = ThingsBoardParser.parseSensorData(response.body());
+                if (isSessionStale(epoch) || !scope.equals(sessionManager.getCacheScope())) return false;
+                if (row != null) row.scope = scope;
+                agriDao.replaceSensorData(row);
+                return true;
+            } catch (IOException e) {
+                Log.w(TAG, "Không lấy được số đo mới cho AI: " + e.getClass().getSimpleName());
+                return false;
+            }
+        }, false);
     }
 
     @Override

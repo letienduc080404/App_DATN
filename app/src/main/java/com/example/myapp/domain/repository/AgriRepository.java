@@ -27,6 +27,7 @@ public interface AgriRepository {
     // Đồng bộ trực tiếp từ ThingsBoard Server
     void syncDataFromThingsBoard();
     void syncDataFromThingsBoard(Runnable onComplete);
+    boolean refreshChatReading(String scope);
     void syncTenantDevices(Runnable onComplete);
     void syncTenantDevices(Runnable onComplete, Consumer<String> onError);
     boolean syncTenantDevicesSync();

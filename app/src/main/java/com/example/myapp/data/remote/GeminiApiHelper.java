@@ -9,6 +9,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
@@ -26,13 +27,8 @@ import okhttp3.ResponseBody;
 public final class GeminiApiHelper {
 
     public static final String[] DEFAULT_MODELS = new String[]{
-            "gemini-3.8-flash",
             "gemini-3.5-flash-lite",
             "gemini-3.1-flash-lite",
-            "gemini-flash-lite-latest",
-            "gemini-3.7-flash",
-            "gemini-3.6-flash",
-            "gemini-3.5-flash",
             "gemini-flash-latest"
     };
 
@@ -87,9 +83,9 @@ public final class GeminiApiHelper {
     private static OkHttpClient createDefaultHttpClient() {
         return new OkHttpClient.Builder()
                 .followRedirects(false)
-                .connectTimeout(15, TimeUnit.SECONDS)
-                .readTimeout(15, TimeUnit.SECONDS)
-                .writeTimeout(15, TimeUnit.SECONDS)
+                .connectTimeout(8, TimeUnit.SECONDS)
+                .callTimeout(18, TimeUnit.SECONDS)
+                .readTimeout(16, TimeUnit.SECONDS)
                 .build();
     }
 
@@ -145,12 +141,19 @@ public final class GeminiApiHelper {
         long now = System.currentTimeMillis();
         if (sensorData == null || sensorData.oldestReading == null) {
             prompt.append("[Chưa có số đo xác định được nguồn và đơn vị.]\n");
-        } else if (sensorData.oldestReading <= 0 || now - sensorData.oldestReading > 15 * 60_000L
+        } else if (sensorData.oldestReading <= 0 || sensorData.oldestReading > sensorData.timestamp
+                || now - sensorData.oldestReading > 15 * 60_000L
                 || sensorData.timestamp > now + 60_000L) {
             prompt.append("[Số đo đã cũ hoặc thời gian không hợp lệ. Chưa có số đo hiện tại.]\n");
         } else {
             prompt.append("=== CẢM BIẾN HIỆN TẠI ===\n");
-            prompt.append("Thời điểm gói đo (UTC): ").append(java.time.Instant.ofEpochMilli(sensorData.timestamp)).append('\n');
+            java.time.ZoneId zone = java.time.ZoneId.systemDefault();
+            prompt.append("Thời gian đo theo giờ điện thoại: ")
+                    .append(java.time.Instant.ofEpochMilli(sensorData.oldestReading).atZone(zone).toOffsetDateTime());
+            if (sensorData.oldestReading < sensorData.timestamp) {
+                prompt.append(" đến ").append(java.time.Instant.ofEpochMilli(sensorData.timestamp).atZone(zone).toOffsetDateTime());
+            }
+            prompt.append('\n');
             prompt.append("Nhiệt độ đất: ").append(formatMetric(sensorData.temperature, "°C"))
                     .append(" | Độ ẩm đất: ").append(formatMetric(sensorData.humidity, " % thể tích"))
                     .append(" | pH đất: ").append(formatMetric(sensorData.phValue, ""))
@@ -179,6 +182,11 @@ public final class GeminiApiHelper {
     /** Load only the authenticated station's allowed inputs. Called on the chat executor, after the user turn is saved. */
     public GeminiResult replyForScope(com.example.myapp.data.local.dao.AgriDao dao, String scope,
             String prompt, String apiKey, java.util.function.BooleanSupplier stillCurrent) {
+        return replyForScope(dao, scope, prompt, apiKey, stillCurrent, true);
+    }
+
+    public GeminiResult replyForScope(com.example.myapp.data.local.dao.AgriDao dao, String scope,
+            String prompt, String apiKey, java.util.function.BooleanSupplier stillCurrent, boolean readingRefreshed) {
         if (scope == null || scope.isEmpty() || !stillCurrent.getAsBoolean())
             return GeminiResult.failure("Phiên trò chuyện đã thay đổi.", 0, null);
         List<ChatMessage> history = new java.util.ArrayList<>();
@@ -186,9 +194,9 @@ public final class GeminiApiHelper {
                 dao.recentChat(scope, ChatViewModel.MAX_MULTI_TURN_MESSAGES)) {
             history.add(new ChatMessage(row.messageText, row.isFromUser));
         }
-        SensorDataEntity sensor = dao.getSensorForChat(scope);
+        SensorDataEntity sensor = readingRefreshed ? dao.getSensorForChat(scope) : null;
         if (!stillCurrent.getAsBoolean()) return GeminiResult.failure("Phiên trò chuyện đã thay đổi.", 0, null);
-        return generateReply(ChatViewModel.SYSTEM_INSTRUCTION, history, prompt, sensor, apiKey);
+        return generateReply(ChatViewModel.SYSTEM_INSTRUCTION, history, prompt, sensor, apiKey, stillCurrent);
     }
 
     public GeminiResult generateReply(
@@ -197,14 +205,24 @@ public final class GeminiApiHelper {
             String currentPrompt,
             SensorDataEntity sensorData,
             String apiKey) {
+        return generateReply(systemInstruction, historySnapshot, currentPrompt, sensorData, apiKey, () -> true);
+    }
+
+    private GeminiResult generateReply(String systemInstruction, List<ChatMessage> historySnapshot,
+            String currentPrompt, SensorDataEntity sensorData, String apiKey,
+            java.util.function.BooleanSupplier stillCurrent) {
         String requestPayload = buildRequestBody(
                 systemInstruction, historySnapshot, currentPrompt, sensorData);
 
         String lastErrorMsg = null;
         String technicalError = null;
         int attempts = 0;
+        boolean retriedTimeout = false;
 
         for (int i = 0; i < models.length; i++) {
+            if (Thread.currentThread().isInterrupted() || !stillCurrent.getAsBoolean()) {
+                return GeminiResult.failure("Phiên trò chuyện đã thay đổi.", attempts, null);
+            }
             String modelName = models[i];
             attempts++;
             Request request = new Request.Builder()
@@ -223,7 +241,7 @@ public final class GeminiApiHelper {
                     if (replyText != null) {
                         return GeminiResult.success(replyText, modelName, attempts);
                     }
-                    // HTTP 200 nhưng candidates rỗng -> ngắt vòng lặp ngay, không thử lại 7 model còn lại
+                    // Không gửi lại yêu cầu nếu nhà cung cấp trả về nội dung trống.
                     lastErrorMsg = EMPTY_CANDIDATES_ERROR;
                     technicalError = "HTTP " + response.code() + " (" + modelName + ") trả về candidates rỗng.";
                     break;
@@ -231,20 +249,27 @@ public final class GeminiApiHelper {
 
                 int code = response.code();
                 technicalError = "HTTP Error (" + modelName + ") " + code;
-                if ((code == 503 || code == 404 || code == 429) && i < models.length - 1) {
+                if ((code == 503 || code == 504 || code == 404 || code == 429) && i < models.length - 1) {
                     continue;
                 }
 
                 lastErrorMsg = formatHttpError(code);
                 break;
+            } catch (InterruptedIOException e) {
+                if (!retriedTimeout && i + 1 < models.length && !Thread.currentThread().isInterrupted()) {
+                    retriedTimeout = true;
+                    continue;
+                }
+                technicalError = "Timeout (" + modelName + ")";
+                lastErrorMsg = "AI phản hồi quá chậm. Vui lòng thử lại sau.";
+                break;
             } catch (IOException e) {
-                // Lỗi mạng IOException -> ngắt vòng lặp ngay ở lần đầu tiên
-                technicalError = "IOException (" + modelName + "): " + e.getMessage();
-                lastErrorMsg = "Lỗi kết nối AI: " + (e.getMessage() != null ? e.getMessage() : "Vui lòng kiểm tra mạng.");
+                technicalError = e.getClass().getSimpleName() + " (" + modelName + ")";
+                lastErrorMsg = "Lỗi kết nối AI. Vui lòng kiểm tra mạng và thử lại.";
                 break;
             } catch (Exception e) {
-                technicalError = "Lỗi gọi API Gemini (" + modelName + "): " + e.getMessage();
-                lastErrorMsg = "Lỗi kết nối AI: " + (e.getMessage() != null ? e.getMessage() : "Vui lòng kiểm tra mạng.");
+                technicalError = e.getClass().getSimpleName() + " (" + modelName + ")";
+                lastErrorMsg = "Lỗi kết nối AI. Vui lòng thử lại.";
                 break;
             }
         }
@@ -304,14 +329,17 @@ public final class GeminiApiHelper {
                 return null;
             }
             JsonArray resParts = content.getAsJsonArray("parts");
-            if (resParts.size() == 0 || !resParts.get(0).isJsonObject()) {
-                return null;
+            StringBuilder answer = new StringBuilder();
+            for (JsonElement element : resParts) {
+                if (!element.isJsonObject()) continue;
+                JsonObject part = element.getAsJsonObject();
+                if (part.has("thought") && part.get("thought").getAsBoolean()) continue;
+                if (part.has("text") && part.get("text").isJsonPrimitive()) {
+                    answer.append(part.get("text").getAsString());
+                }
             }
-            JsonObject part0 = resParts.get(0).getAsJsonObject();
-            if (part0.has("text") && !part0.get("text").isJsonNull()) {
-                String text = part0.get("text").getAsString().trim();
-                return text.isEmpty() ? null : text;
-            }
+            String text = answer.toString().trim();
+            return text.isEmpty() ? null : text;
         } catch (Exception ignored) {
         }
         return null;

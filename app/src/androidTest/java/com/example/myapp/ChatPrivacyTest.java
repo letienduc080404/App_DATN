@@ -178,6 +178,13 @@ public class ChatPrivacyTest {
         assertFalse(payload.contains("9876.0"));
     }
 
+    @Test public void failedRefreshMustNotReuseRecentCache() {
+        reading(scopeA, System.currentTimeMillis(), 7643);
+        assertTrue(provider.replyForScope(db.agriDao(), scopeA, "EC?", "dummy-key", () -> true, false).success);
+        assertFalse(payload.contains("7643"));
+        assertTrue(payload.contains("Chưa có số đo"));
+    }
+
     @Test public void staleReadingLogoutAndAccountSwitch() {
         reading(scopeA, System.currentTimeMillis() - 3600_000, 7981);
         assertTrue(provider.replyForScope(db.agriDao(), scopeA, "Mực nước?", "dummy-key", () -> true).success);
