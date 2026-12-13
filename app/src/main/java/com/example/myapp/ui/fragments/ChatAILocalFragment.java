@@ -10,6 +10,9 @@ import android.provider.Settings;
 import android.speech.RecognizerIntent;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
+import android.text.Editable;
+import android.text.InputFilter;
+import android.text.TextWatcher;
 import android.util.Log;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -26,6 +29,7 @@ import androidx.lifecycle.ViewModelProvider;
 import androidx.recyclerview.widget.LinearLayoutManager;
 
 import com.example.myapp.R;
+import com.example.myapp.data.remote.GeminiApiHelper;
 import com.example.myapp.databinding.FragmentChatAiLocalBinding;
 import com.example.myapp.ui.viewmodel.ChatViewModel;
 import com.google.android.material.chip.Chip;
@@ -60,10 +64,7 @@ public class ChatAILocalFragment extends Fragment {
                             .getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
                     if (matches != null && !matches.isEmpty()) {
                         String spokenText = matches.get(0);
-                        if (!spokenText.trim().isEmpty()) {
-                            binding.etMessage.setText(spokenText);
-                            // Gửi câu hỏi từ giọng nói (fromVoice = true) để AI vừa viết chữ vừa đọc lại
-                            viewModel.sendMessage(spokenText, true);
+                        if (binding != null && viewModel.sendMessage(spokenText, true)) {
                             binding.etMessage.setText("");
                         }
                     }
@@ -102,11 +103,18 @@ public class ChatAILocalFragment extends Fragment {
         setupSuggestionChips();
         observeViewModel();
 
-        // Xử lý gửi tin nhắn văn bản
+        binding.etMessage.setFilters(new InputFilter[]{
+                new InputFilter.LengthFilter(GeminiApiHelper.MAX_INPUT_LENGTH)
+        });
+        binding.etMessage.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable s) { updateSendControls(); }
+        });
+        updateSendControls();
         binding.btnSend.setOnClickListener(v -> {
             String text = binding.etMessage.getText().toString();
-            if (!text.trim().isEmpty()) {
-                viewModel.sendMessage(text, false);
+            if (viewModel.sendMessage(text, false)) {
                 binding.etMessage.setText("");
             }
         });
@@ -141,6 +149,13 @@ public class ChatAILocalFragment extends Fragment {
             stopSpeaking();
             startVoiceInput();
         });
+    }
+
+    private void updateSendControls() {
+        if (binding == null) return;
+        boolean ready = !viewModel.isSending();
+        binding.btnVoice.setEnabled(ready);
+        binding.btnSend.setEnabled(ready && !binding.etMessage.getText().toString().trim().isEmpty());
     }
 
     private void initTextToSpeech() {
@@ -397,6 +412,7 @@ public class ChatAILocalFragment extends Fragment {
                 binding.chatCrop.setText(label.isEmpty() ? "Chưa có hồ sơ cây" : label));
         viewModel.getMessages().observe(getViewLifecycleOwner(), messages -> {
             if (messages != null && binding != null) {
+                updateSendControls();
                 int previousCount = adapter.getItemCount();
                 adapter.setMessages(messages);
                 binding.scrollSuggestions.setVisibility(messages.size() <= 1 ? View.VISIBLE : View.GONE);

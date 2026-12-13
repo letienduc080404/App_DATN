@@ -23,7 +23,8 @@ import retrofit2.Response;
 /** Display cache. A status heartbeat can be much newer than its last actual measurements. */
 public final class LastMeasurements {
     private static final String[] METRICS = {"soil_temp", "soil_moisture", "soil_ph", "soil_n",
-            "soil_p", "soil_k", "soil_ec", "water_level_cm", "battery_percent", "latitude", "longitude"};
+            "soil_p", "soil_k", "soil_ec", "water_level_cm", "battery_percent", "latitude", "longitude",
+            "soil_salinity", "soil_tds", "water_current_mA", "bat_voltage"};
     private static final String KEYS = String.join(",", METRICS)
             + ",soil_valid,water_valid,bat_valid,gps_valid,water_wire_broken,water_sensor_fault,replayed,rtc_valid";
     private static final String[] FRAME_KEYS = KEYS.split(",");
@@ -110,9 +111,17 @@ public final class LastMeasurements {
                 put("soil_p", sample.phosphorus, time);
                 put("soil_k", sample.potassium, time);
                 put("soil_ec", sample.ec, time);
+                put("soil_salinity", sample.salinity, time);
+                put("soil_tds", sample.tds, time);
             }
-            if (hasQuality(sample, "water_valid")) put("water_level_cm", sample.water, time);
-            if (hasQuality(sample, "bat_valid")) put("battery_percent", sample.battery, time);
+            if (hasQuality(sample, "water_valid")) {
+                put("water_level_cm", sample.water, time);
+                put("water_current_mA", sample.waterCurrent, time);
+            }
+            if (hasQuality(sample, "bat_valid")) {
+                put("battery_percent", sample.battery, time);
+                put("bat_voltage", sample.voltage, time);
+            }
             if (hasQuality(sample, "gps_valid") && sample.latitude != null && sample.longitude != null) {
                 put("latitude", sample.latitude, time);
                 put("longitude", sample.longitude, time);
@@ -131,7 +140,7 @@ public final class LastMeasurements {
     private long missingBefore(boolean includeLocation, long before) {
         long newest = 0;
         for (String key : METRICS) {
-            if (!includeLocation && (key.equals("latitude") || key.equals("longitude") || key.equals("battery_percent"))) continue;
+            if (!includeLocation && (key.equals("latitude") || key.equals("longitude"))) continue;
             long time = latest.timestamp(key);
             LastReading saved = readings.get(key);
             if (time > 0 && time < before && time <= now + 60_000L && (saved == null || saved.measuredAt < time)) {

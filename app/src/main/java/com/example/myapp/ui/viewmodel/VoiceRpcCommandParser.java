@@ -89,21 +89,21 @@ public final class VoiceRpcCommandParser {
             return null;
         }
 
-        if (PUMP_ON_EXPLICIT.matcher(normalized).find()) {
+        String coreCommand = stripPoliteWrappers(normalized);
+        if (PUMP_ON_EXPLICIT.matcher(coreCommand).matches()) {
             return new VoiceRpcCommand(METHOD_PUMP, true, "Bật máy bơm");
         }
-        if (PUMP_OFF_EXPLICIT.matcher(normalized).find()) {
+        if (PUMP_OFF_EXPLICIT.matcher(coreCommand).matches()) {
             return new VoiceRpcCommand(METHOD_PUMP, false, "Tắt máy bơm");
         }
-        if (LIGHT_ON_EXPLICIT.matcher(normalized).find()) {
+        if (LIGHT_ON_EXPLICIT.matcher(coreCommand).matches()) {
             return new VoiceRpcCommand(METHOD_LIGHT, true, "Bật đèn");
         }
-        if (LIGHT_OFF_EXPLICIT.matcher(normalized).find()) {
+        if (LIGHT_OFF_EXPLICIT.matcher(coreCommand).matches()) {
             return new VoiceRpcCommand(METHOD_LIGHT, false, "Tắt đèn");
         }
 
         // Với cụm không nhắc tới "máy bơm" như "tưới nước" / "ngừng tưới", chỉ nhận khi là khẩu lệnh trực tiếp
-        String coreCommand = stripPoliteWrappers(normalized);
         if (DIRECT_IRRIGATE_ON.matcher(coreCommand).matches()) {
             return new VoiceRpcCommand(METHOD_PUMP, true, "Bật máy bơm");
         }

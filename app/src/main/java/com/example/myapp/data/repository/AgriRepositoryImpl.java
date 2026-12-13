@@ -646,8 +646,7 @@ public class AgriRepositoryImpl implements AgriRepository {
         return runOnExecutorSync(() -> syncDataSyncInternal(false, epoch), false);
     }
 
-    // Dashboard polling stops while chat is visible. Fetch only the latest telemetry,
-    // without refreshing alarms or changing the selected station.
+    // Cold cache only. Read stored telemetry and history, without issuing any device command.
     @Override
     public boolean refreshChatReading(String scope) {
         final long epoch = sessionEpoch.get();
@@ -656,18 +655,14 @@ public class AgriRepositoryImpl implements AgriRepository {
             if (deviceId == null || scope == null || scope.isEmpty() || isSessionStale(epoch)
                     || !scope.equals(sessionManager.getCacheScope())) return false;
 
-            retrofit2.Call<JsonObject> request = getThingsBoardApi()
-                    .getLatestTelemetry(ENTITY_TYPE, deviceId, TelemetrySnapshot.KEYS);
+            if (agriDao.hasChatReadings(scope)) return true;
+            ThingsBoardApi api = getThingsBoardApi();
+            retrofit2.Call<JsonObject> request = api.getLatestTelemetry(ENTITY_TYPE, deviceId, TelemetrySnapshot.KEYS);
             request.timeout().timeout(6, TimeUnit.SECONDS);
             try {
                 Response<JsonObject> response = request.execute();
                 if (!response.isSuccessful() || response.body() == null) return false;
-                SensorDataEntity row = ThingsBoardParser.parseSensorData(response.body());
-                if (isSessionStale(epoch) || !scope.equals(sessionManager.getCacheScope())) return false;
-                if (row != null) row.scope = scope;
-                agriDao.replaceSensorData(row);
-                CropReviewWorker.schedule(context, agriDao, row);
-                return true;
+                return updateMeasurements(api, deviceId, scope, response.body(), epoch, true) != null;
             } catch (IOException e) {
                 Log.w(TAG, "Không lấy được số đo mới cho AI: " + e.getClass().getSimpleName());
                 return false;

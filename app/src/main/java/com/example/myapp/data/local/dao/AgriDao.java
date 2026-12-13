@@ -21,7 +21,12 @@ public interface AgriDao {
     @Query("SELECT * FROM last_readings WHERE scope = :scope")
     List<LastReading> lastReadings(String scope);
 
-    @Query("SELECT * FROM last_readings WHERE scope = :scope AND metric NOT IN ('latitude','longitude','battery_percent')")
+    @Query("SELECT EXISTS(SELECT 1 FROM last_readings WHERE scope = :scope AND metric NOT IN ('latitude','longitude')) "
+            + "OR EXISTS(SELECT 1 FROM sensor_data WHERE scope = :scope AND oldestReading IS NOT NULL)")
+    boolean hasChatReadings(String scope);
+
+    @Query("SELECT * FROM last_readings WHERE scope = :scope AND metric IN "
+            + "('soil_temp','soil_moisture','soil_ph','soil_n','soil_p','soil_k','soil_ec','water_level_cm')")
     LiveData<List<LastReading>> observeDashboard(String scope);
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)

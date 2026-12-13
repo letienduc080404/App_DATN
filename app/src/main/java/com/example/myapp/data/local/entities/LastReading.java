@@ -3,7 +3,7 @@ package com.example.myapp.data.local.entities;
 import androidx.annotation.NonNull;
 import androidx.room.Entity;
 
-/** Last verified value for display. Live alerts and chat use sensor_data instead. */
+/** Last verified value for display and chat. Live alerts still require a fresh sensor sample. */
 @Entity(tableName = "last_readings", primaryKeys = {"scope", "metric"})
 public class LastReading {
     @NonNull public final String scope;
