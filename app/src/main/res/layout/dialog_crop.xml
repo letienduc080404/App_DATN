@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content">
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingHorizontal="24dp"
+        android:paddingTop="12dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:labelFor="@id/crop"
+            android:text="Loại cây trồng" />
+        <EditText
+            android:id="@+id/crop"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Ví dụ lúa"
+            android:inputType="textCapSentences"
+            android:maxLength="48"
+            android:minHeight="48dp" />
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:labelFor="@id/stage"
+            android:text="Giai đoạn sinh trưởng" />
+        <EditText
+            android:id="@+id/stage"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Ví dụ cây con, đẻ nhánh"
+            android:inputType="textCapSentences"
+            android:maxLength="48"
+            android:minHeight="48dp" />
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:labelFor="@id/planted"
+            android:text="Ngày gieo hoặc trồng (nếu có)" />
+        <EditText
+            android:id="@+id/planted"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="dd/MM/yyyy"
+            android:inputType="date"
+            android:maxLength="10"
+            android:minHeight="48dp" />
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="Gemini phân tích hồ sơ và số đo mới của trạm mỗi 15 phút khi có mạng. Hồ sơ lưu trên điện thoại kể cả khi bạn xóa lịch sử trò chuyện."
+            android:textSize="13sp" />
+    </LinearLayout>
+</ScrollView>

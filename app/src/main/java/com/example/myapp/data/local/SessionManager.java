@@ -142,6 +142,12 @@ public class SessionManager {
         return isLoggedIn() ? chatScope(getServerUrl(), getToken(), getActiveDeviceId()) : "";
     }
 
+    public String getStationScope() {
+        String device = getActiveDeviceId();
+        if (device == null || device.isEmpty() || !isLoggedIn()) return "";
+        return chatScope(getServerUrl(), getToken(), device);
+    }
+
     public static String chatScope(String server, String jwt, String device) {
         if (server == null || jwt == null) return "";
         try {

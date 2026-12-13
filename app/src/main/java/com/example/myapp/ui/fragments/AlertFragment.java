@@ -2,6 +2,8 @@ package com.example.myapp.ui.fragments;
 
 import android.content.res.ColorStateList;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -15,6 +17,10 @@ import androidx.lifecycle.ViewModelProvider;
 import androidx.recyclerview.widget.LinearLayoutManager;
 
 import com.example.myapp.R;
+import com.example.myapp.data.local.entities.CropProfile;
+import com.example.myapp.data.local.entities.SensorDataEntity;
+import com.example.myapp.data.repository.CropAssessment;
+import com.example.myapp.databinding.DialogCropBinding;
 import com.example.myapp.databinding.FragmentAlertBinding;
 import com.example.myapp.domain.model.AlertMessage;
 import com.example.myapp.ui.viewmodel.AlertViewModel;
@@ -22,6 +28,10 @@ import com.example.myapp.ui.viewmodel.AlertViewModel;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
+import java.time.format.ResolverStyle;
 
 public class AlertFragment extends Fragment {
 
@@ -29,6 +39,17 @@ public class AlertFragment extends Fragment {
     private AlertViewModel viewModel;
     private AlertAdapter adapter;
     private List<AlertMessage> allAlerts = Collections.emptyList();
+    private List<AlertMessage> stationAlerts = Collections.emptyList();
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private AlertDialog editor;
+    private final Runnable poll = new Runnable() {
+        @Override public void run() {
+            if (binding == null || isHidden() || !isResumed()) return;
+            checkStation();
+            viewModel.refresh();
+            handler.postDelayed(this, 30_000);
+        }
+    };
     @Nullable
     private AlertMessage.Priority selectedPriorityFilter = null;
 
@@ -51,16 +72,135 @@ public class AlertFragment extends Fragment {
 
         updateFilterChipUi();
         binding.chipFilterPriority.setOnClickListener(v -> showPriorityFilterDialog());
+        binding.editCrop.setOnClickListener(v -> editProfile());
 
         observeViewModel();
     }
 
     private void observeViewModel() {
+        viewModel.station.observe(getViewLifecycleOwner(), name -> {
+            binding.stationName.setText(name);
+            checkStation();
+        });
+        viewModel.profile.observe(getViewLifecycleOwner(), ignored -> render());
+        viewModel.reading.observe(getViewLifecycleOwner(), ignored -> render());
         viewModel.getAlerts().observe(getViewLifecycleOwner(), alerts -> {
             if (binding == null) return;
-            allAlerts = alerts != null ? alerts : Collections.emptyList();
-            applyAlertFilter();
+            stationAlerts = alerts != null ? alerts : Collections.emptyList();
+            render();
         });
+    }
+
+    private void checkStation() {
+        if (viewModel.selectStation()) {
+            if (editor != null) editor.dismiss();
+            stationAlerts = Collections.emptyList();
+        }
+        render();
+    }
+
+    private void render() {
+        CropProfile crop = viewModel.profile.getValue();
+        SensorDataEntity reading = viewModel.reading.getValue();
+        long now = System.currentTimeMillis();
+        boolean selected = viewModel.current(crop);
+        binding.editCrop.setEnabled(selected);
+        binding.cropName.setText(selected && !crop.crop.isEmpty() ? crop.label() : "Hồ sơ cây trồng");
+        allAlerts = new ArrayList<>();
+        if (selected) {
+            AlertMessage ai = CropAssessment.warning(crop, reading, now);
+            if (ai != null) allAlerts.add(ai);
+            allAlerts.addAll(stationAlerts);
+        }
+        binding.reviewStatus.setText(selected ? status(crop, reading, now) : "Đang tải hồ sơ trạm…");
+        applyAlertFilter();
+    }
+
+    private String status(CropProfile crop, SensorDataEntity reading, long now) {
+        if (crop.crop.isEmpty()) return "Thêm cây và giai đoạn để nhận cảnh báo AI";
+        if (reading == null || !crop.scope.equals(reading.scope) || !reading.hasCropReading())
+            return "AI đang chờ số đo của trạm";
+        if (!reading.freshAt(now)) return "AI tạm dừng · Cần số đo mới trong 15 phút gần đây";
+        if (crop.review != null && crop.validUntil >= now && reading.timestamp >= crop.sampleTime) {
+            String time = android.text.format.DateFormat.format("HH:mm", crop.sampleTime).toString();
+            return "AI · Mẫu lúc " + time + (crop.review.isEmpty() ? " · Chưa có cảnh báo" : " · Cần kiểm tra");
+        }
+        if (crop.lastAttempt > 0 && now - crop.lastAttempt < 60_000) return "AI đang phân tích…";
+        return "Đang chờ lượt phân tích AI tiếp theo";
+    }
+
+    private void editProfile() {
+        CropProfile profile = viewModel.profile.getValue();
+        if (!viewModel.current(profile)) return;
+        DialogCropBinding fields = DialogCropBinding.inflate(getLayoutInflater());
+        fields.crop.setText(profile.crop);
+        fields.stage.setText(profile.stage);
+        fields.planted.setText(profile.planted);
+        AlertDialog.Builder builder = new AlertDialog.Builder(requireContext())
+                .setTitle("Hồ sơ cây trồng")
+                .setView(fields.getRoot())
+                .setPositiveButton("Lưu", null)
+                .setNegativeButton("Hủy", null);
+        if (!profile.crop.isEmpty()) {
+            builder.setNeutralButton("Xóa", (dialog, which) -> confirmRemove(profile));
+        }
+        editor = builder.show();
+        editor.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String name = fields.crop.getText().toString().trim();
+            String stage = fields.stage.getText().toString().trim();
+            String date = fields.planted.getText().toString().trim();
+            if (!CropProfile.validLabel(name)) {
+                fields.crop.setError("Nhập tên cây trồng");
+                return;
+            }
+            if (!stage.isEmpty() && !CropProfile.validLabel(stage)) {
+                fields.stage.setError("Nhập tên giai đoạn sinh trưởng");
+                return;
+            }
+            if (!date.isEmpty()) {
+                DateTimeFormatter format = DateTimeFormatter.ofPattern("dd/MM/uuuu")
+                        .withResolverStyle(ResolverStyle.STRICT);
+                try {
+                    if (LocalDate.parse(date, format).isAfter(LocalDate.now())) {
+                        fields.planted.setError("Ngày gieo trồng phải từ hôm nay trở về trước");
+                        return;
+                    }
+                } catch (DateTimeParseException invalid) {
+                    fields.planted.setError("Nhập ngày theo dạng dd/MM/yyyy");
+                    return;
+                }
+            }
+            if (!name.equals(profile.crop) || !stage.equals(profile.stage) || !date.equals(profile.planted)) {
+                viewModel.save(new CropProfile(profile.scope, name, stage, date));
+            }
+            editor.dismiss();
+        });
+    }
+
+    private void confirmRemove(CropProfile profile) {
+        editor = new AlertDialog.Builder(requireContext())
+                .setTitle("Xóa hồ sơ cây trồng?")
+                .setMessage("Trạm này sẽ dừng cảnh báo AI cho đến khi bạn khai báo cây trồng mới.")
+                .setPositiveButton("Xóa", (dialog, which) ->
+                        viewModel.save(new CropProfile(profile.scope, "", "", "")))
+                .setNegativeButton("Hủy", null).show();
+    }
+
+    @Override public void onResume() {
+        super.onResume();
+        handler.removeCallbacks(poll);
+        poll.run();
+    }
+
+    @Override public void onPause() {
+        handler.removeCallbacks(poll);
+        super.onPause();
+    }
+
+    @Override public void onHiddenChanged(boolean hidden) {
+        super.onHiddenChanged(hidden);
+        handler.removeCallbacks(poll);
+        if (!hidden) poll.run();
     }
 
     @NonNull
@@ -187,6 +327,9 @@ public class AlertFragment extends Fragment {
 
     @Override
     public void onDestroyView() {
+        handler.removeCallbacks(poll);
+        if (editor != null) editor.dismiss();
+        editor = null;
         super.onDestroyView();
         binding = null;
     }

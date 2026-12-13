@@ -11,9 +11,16 @@ public class DeviceStatus {
     private final boolean isActive;
     private final double latitude;
     private final double longitude;
+    private final Long gpsTime;
+    private final Long batteryTime;
 
     public DeviceStatus(String deviceId, String name, String label, int battery,
                         boolean isActive, double latitude, double longitude) {
+        this(deviceId, name, label, battery, isActive, latitude, longitude, null, null);
+    }
+
+    public DeviceStatus(String deviceId, String name, String label, int battery,
+                        boolean isActive, double latitude, double longitude, Long gpsTime, Long batteryTime) {
         this.deviceId = deviceId;
         this.name = name;
         this.label = label;
@@ -21,6 +28,8 @@ public class DeviceStatus {
         this.isActive = isActive;
         this.latitude = latitude;
         this.longitude = longitude;
+        this.gpsTime = gpsTime;
+        this.batteryTime = batteryTime;
     }
 
     public DeviceStatus(String name, int battery, boolean isActive, double latitude, double longitude) {
@@ -34,6 +43,8 @@ public class DeviceStatus {
     public boolean isActive() { return isActive; }
     public double getLatitude() { return latitude; }
     public double getLongitude() { return longitude; }
+    public Long getGpsTime() { return gpsTime; }
+    public Long getBatteryTime() { return batteryTime; }
 
     public String getDisplayName() {
         String cleanLabel = label != null ? label.trim() : "";

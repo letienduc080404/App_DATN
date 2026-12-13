@@ -8,6 +8,7 @@ import androidx.annotation.NonNull;
 import androidx.lifecycle.AndroidViewModel;
 import androidx.lifecycle.LiveData;
 import androidx.lifecycle.MutableLiveData;
+import androidx.lifecycle.Transformations;
 
 import com.example.myapp.BuildConfig;
 import com.example.myapp.data.local.AppDatabase;
@@ -77,6 +78,7 @@ public class ChatViewModel extends AndroidViewModel {
 
     private final SessionManager sessionManager;
     private final AgriDao agriDao;
+    public final LiveData<String> cropLabel;
     private String currentAccountKey;
     private long historyGeneration = 0;
 
@@ -86,6 +88,11 @@ public class ChatViewModel extends AndroidViewModel {
         this.sessionManager = SessionManager.getInstance(application);
         this.agriDao = AppDatabase.getDatabase(application).agriDao();
         this.agriRepository = AgriRepositoryImpl.getInstance(application);
+        cropLabel = Transformations.switchMap(agriRepository.getActiveDeviceNameLiveData(), ignored -> {
+            String scope = sessionManager.getStationScope();
+            return Transformations.map(agriDao.observeCrop(scope), profile ->
+                    profile != null && scope.equals(sessionManager.getStationScope()) ? profile.label() : "");
+        });
         this.geminiApiHelper = new GeminiApiHelper();
         this.currentAccountKey = sessionManager.getCacheScope();
 
@@ -301,6 +308,7 @@ public class ChatViewModel extends AndroidViewModel {
     private void loadAccountHistoryAsync(String accountKey, long expectedGeneration) {
         executor.execute(() -> {
             if (!isCurrent(accountKey, expectedGeneration)) return;
+            agriDao.loadCrop(accountKey);
             List<ChatMessageEntity> saved = agriDao.getChatMessagesByAccountSync(accountKey);
             synchronized (historyLock) {
                 if (!isCurrent(accountKey, expectedGeneration)) {
@@ -336,7 +344,7 @@ public class ChatViewModel extends AndroidViewModel {
             }
             ChatMessageEntity row = new ChatMessageEntity(accountKey, text, true, System.currentTimeMillis());
             row.includeInPrompt = includeInPrompt;
-            agriDao.insertChatMessage(row);
+            agriDao.saveUserTurn(row);
         });
     }
 

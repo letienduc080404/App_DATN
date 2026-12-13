@@ -78,7 +78,10 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:text="Theo dõi và xử lý kịp thời"
+                    android:id="@+id/station_name"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    tools:text="Trạm vườn lúa"
                     android:textColor="@color/text_secondary"
                     android:textSize="13sp" />
 
@@ -96,6 +99,63 @@
                 app:chipStrokeWidth="0dp" />
 
         </LinearLayout>
+
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/edit_crop"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:clickable="true"
+            android:focusable="true"
+            app:cardBackgroundColor="@color/accent_green_light"
+            app:cardCornerRadius="16dp"
+            app:cardElevation="0dp"
+            app:strokeWidth="0dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:paddingHorizontal="14dp"
+                android:paddingVertical="10dp">
+
+                <LinearLayout
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:orientation="vertical">
+
+                    <TextView
+                        android:id="@+id/crop_name"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:textColor="@color/agri_primary_green"
+                        android:textSize="16sp"
+                        android:textStyle="bold"
+                        android:maxLines="2"
+                        android:ellipsize="end"
+                        tools:text="Lúa · Cây con" />
+
+                    <TextView
+                        android:id="@+id/review_status"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="13sp"
+                        tools:text="AI đang chờ số đo mới" />
+                </LinearLayout>
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:text="Hồ sơ"
+                    android:textColor="@color/agri_primary_green"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
 
         <!-- Đường phân cách dưới header -->
         <View
@@ -198,7 +258,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
-            android:text="Chưa có cờ cảnh báo trong bản đệm"
+            android:text="Chưa có cảnh báo để hiển thị"
             android:textColor="@color/text_primary"
             android:textSize="18sp"
             android:textStyle="bold" />
@@ -208,7 +268,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
             android:gravity="center"
-            android:text="Không có dữ liệu cảnh báo không đồng nghĩa trạm đang an toàn. Kiểm tra thời gian đồng bộ."
+            android:text="Kiểm tra thời gian đo và bộ lọc cảnh báo."
             android:textColor="@color/text_secondary"
             android:textSize="14sp" />
 

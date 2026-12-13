@@ -224,36 +224,33 @@ public class DashboardFragment extends Fragment {
 
     private void updateUI(SensorData data) {
         if (binding == null) return;
-
         if (data == null) {
-            binding.cardHumidity.tvValue.setText("--");
-            binding.cardPh.tvValue.setText("--");
-            binding.cardWaterLevel.tvValue.setText("--");
-            binding.cardTemp.tvValue.setText("--");
-            binding.cardN.tvValue.setText("--");
-            binding.cardP.tvValue.setText("--");
-            binding.cardK.tvValue.setText("--");
-            binding.cardEc.tvValue.setText("--");
-            binding.tvLastUpdate.setText("Chưa có dữ liệu từ thiết bị");
+            binding.tvLastUpdate.setText(R.string.no_station_measurements);
+        } else if (data.hasMixedTimes()) {
+            binding.tvLastUpdate.setText(R.string.last_per_sensor);
         } else {
-            binding.cardHumidity.tvValue.setText(formatValue(data.getHumidity()));
-            binding.cardPh.tvValue.setText(formatValue(data.getPhValue()));
-            binding.cardWaterLevel.tvValue.setText(formatValue(data.getWaterLevel()));
-            binding.cardTemp.tvValue.setText(formatValue(data.getTemperature()));
-            binding.cardN.tvValue.setText(formatValue(data.getNitrogen()));
-            binding.cardP.tvValue.setText(formatValue(data.getPhosphorus()));
-            binding.cardK.tvValue.setText(formatValue(data.getPotassium()));
-            binding.cardEc.tvValue.setText(formatValue(data.getEcValue()));
-
-            long ts = data.getTimestamp() > 0 ? data.getTimestamp() : System.currentTimeMillis();
-            String timeStr = new SimpleDateFormat("dd/MM HH:mm:ss", Locale.getDefault())
-                    .format(new Date(ts));
-            binding.tvLastUpdate.setText("Cập nhật: " + timeStr);
+            binding.tvLastUpdate.setText(getString(R.string.last_measurement, formatTime(data.getTimestamp())));
         }
+        updateCard(binding.cardHumidity, data, "soil_moisture");
+        updateCard(binding.cardPh, data, "soil_ph");
+        updateCard(binding.cardWaterLevel, data, "water_level_cm");
+        updateCard(binding.cardTemp, data, "soil_temp");
+        updateCard(binding.cardN, data, "soil_n");
+        updateCard(binding.cardP, data, "soil_p");
+        updateCard(binding.cardK, data, "soil_k");
+        updateCard(binding.cardEc, data, "soil_ec");
     }
 
-    private String formatValue(Double value) {
-        return value != null ? decimalFormat.format(value) : "--";
+    private void updateCard(ItemSensorCardBinding card, SensorData data, String key) {
+        Double value = data == null ? null : data.value(key);
+        card.tvValue.setText(value == null ? "--" : decimalFormat.format(value));
+        boolean showTime = value != null && data.hasMixedTimes();
+        card.tvMeasuredAt.setVisibility(showTime ? View.VISIBLE : View.GONE);
+        if (showTime) card.tvMeasuredAt.setText(formatTime(data.measuredAt(key)));
+    }
+
+    private String formatTime(long time) {
+        return new SimpleDateFormat("dd/MM/yyyy HH:mm:ss", Locale.getDefault()).format(new Date(time));
     }
 
     @Override

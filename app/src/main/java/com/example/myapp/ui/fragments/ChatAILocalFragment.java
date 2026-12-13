@@ -393,6 +393,8 @@ public class ChatAILocalFragment extends Fragment {
     }
 
     private void observeViewModel() {
+        viewModel.cropLabel.observe(getViewLifecycleOwner(), label ->
+                binding.chatCrop.setText(label.isEmpty() ? "Chưa có hồ sơ cây" : label));
         viewModel.getMessages().observe(getViewLifecycleOwner(), messages -> {
             if (messages != null && binding != null) {
                 int previousCount = adapter.getItemCount();

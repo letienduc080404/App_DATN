@@ -2,6 +2,7 @@ package com.example.myapp.ui.fragments;
 
 import android.content.res.ColorStateList;
 import android.view.LayoutInflater;
+import android.view.View;
 import android.view.ViewGroup;
 
 import androidx.annotation.NonNull;
@@ -46,6 +47,8 @@ public class DeviceAdapter extends ListAdapter<DeviceStatus, DeviceAdapter.Devic
                     return Objects.equals(oldItem.getName(), newItem.getName())
                             && Objects.equals(oldItem.getLabel(), newItem.getLabel())
                             && oldItem.getBattery() == newItem.getBattery()
+                            && Objects.equals(oldItem.getGpsTime(), newItem.getGpsTime())
+                            && Objects.equals(oldItem.getBatteryTime(), newItem.getBatteryTime())
                             && oldItem.isActive() == newItem.isActive()
                             && oldItem.getLatitude() == newItem.getLatitude()
                             && oldItem.getLongitude() == newItem.getLongitude();
@@ -103,6 +106,14 @@ public class DeviceAdapter extends ListAdapter<DeviceStatus, DeviceAdapter.Devic
         holder.bind(item, isSelected, clickListener);
     }
 
+    private static String measurementTimes(DeviceStatus device) {
+        java.text.SimpleDateFormat date = new java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.getDefault());
+        List<String> labels = new java.util.ArrayList<>();
+        if (device.getGpsTime() != null) labels.add("GPS · " + date.format(new java.util.Date(device.getGpsTime())));
+        if (device.getBatteryTime() != null) labels.add("Pin · " + date.format(new java.util.Date(device.getBatteryTime())));
+        return String.join("\n", labels);
+    }
+
     static class DeviceViewHolder extends androidx.recyclerview.widget.RecyclerView.ViewHolder {
         private final ItemDeviceBinding binding;
 
@@ -113,6 +124,9 @@ public class DeviceAdapter extends ListAdapter<DeviceStatus, DeviceAdapter.Devic
 
         public void bind(DeviceStatus device, boolean isSelected, OnDeviceClickListener clickListener) {
             binding.tvDeviceName.setText(device.getDisplayName());
+            String times = measurementTimes(device);
+            binding.tvMeasurementTimes.setText(times);
+            binding.tvMeasurementTimes.setVisibility(times.isEmpty() ? View.GONE : View.VISIBLE);
 
             int batteryPct = device.getBattery();
             if (batteryPct < 0) {

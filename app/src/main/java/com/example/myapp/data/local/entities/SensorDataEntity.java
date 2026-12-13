@@ -5,6 +5,19 @@ import androidx.room.PrimaryKey;
 
 @Entity(tableName = "sensor_data")
 public class SensorDataEntity {
+    public static final long MAX_AGE_MS = 15 * 60_000L;
+
+    public boolean freshAt(long now) {
+        return oldestReading != null && oldestReading > 0 && oldestReading <= timestamp
+                && now - oldestReading <= MAX_AGE_MS && timestamp <= now + 60_000L;
+    }
+
+    public boolean hasCropReading() {
+        return temperature != null || humidity != null || phValue != null || nitrogen != null
+                || phosphorus != null || potassium != null || waterLevel != null
+                || ecValue != null || salinity != null || tds != null;
+    }
+
     @PrimaryKey
     public long timestamp;
 

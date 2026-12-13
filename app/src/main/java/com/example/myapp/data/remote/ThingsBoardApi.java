@@ -34,6 +34,10 @@ public interface ThingsBoardApi {
             @Query("keys") String keys
     );
 
+    @GET("api/plugins/telemetry/DEVICE/{id}/values/timeseries?agg=NONE&orderBy=DESC&limit=32")
+    Call<JsonObject> getMeasurementHistory(@Path("id") String deviceId,
+            @Query("keys") String keys, @Query("startTs") long start, @Query("endTs") long end);
+
     // API lấy danh sách toàn bộ key Telemetry của thiết bị
     @GET("api/plugins/telemetry/{entityType}/{entityId}/keys/timeseries")
     Call<JsonArray> getTelemetryKeys(

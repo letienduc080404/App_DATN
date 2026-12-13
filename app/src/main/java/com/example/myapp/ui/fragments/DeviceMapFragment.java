@@ -228,6 +228,10 @@ public class DeviceMapFragment extends Fragment implements OnMapReadyCallback {
             String batteryStr = device.getBattery() >= 0 ? device.getBattery() + "%" : "Chưa báo cáo";
             String snippet = "Pin: " + batteryStr + " — "
                     + (device.isActive() ? "Đang hoạt động" : "Ngoại tuyến");
+            if (device.getGpsTime() != null) {
+                snippet = getString(R.string.last_gps, android.text.format.DateFormat.format(
+                        "dd/MM/yyyy HH:mm", device.getGpsTime()));
+            }
 
             Marker existingMarker = markerCache.get(markerKey);
             if (existingMarker != null) {

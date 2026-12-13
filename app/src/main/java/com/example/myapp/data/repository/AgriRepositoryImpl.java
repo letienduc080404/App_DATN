@@ -12,12 +12,14 @@ import com.example.myapp.data.local.SessionManager;
 import com.example.myapp.data.local.dao.AgriDao;
 import com.example.myapp.data.local.entities.AlertEntity;
 import com.example.myapp.data.local.entities.DeviceEntity;
+import com.example.myapp.data.local.entities.LastReading;
 import com.example.myapp.data.local.entities.SensorDataEntity;
 import com.example.myapp.data.remote.ApiClient;
 import com.example.myapp.data.remote.SingleLiveEvent;
 import com.example.myapp.data.remote.TelemetrySnapshot;
 import com.example.myapp.data.remote.ThingsBoardApi;
 import com.example.myapp.data.remote.ThingsBoardParser;
+import com.example.myapp.data.worker.CropReviewWorker;
 import com.example.myapp.domain.model.AlertMessage;
 import com.example.myapp.domain.model.DeviceStatus;
 import com.example.myapp.domain.model.SensorData;
@@ -29,7 +31,9 @@ import com.google.gson.JsonObject;
 import java.io.IOException;
 import java.net.SocketTimeoutException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
@@ -81,6 +85,8 @@ public class AgriRepositoryImpl implements AgriRepository {
     private final MutableLiveData<Boolean> activeDeviceOnlineLiveData = new MutableLiveData<>();
     private final AtomicLong sessionEpoch = new AtomicLong(0);
     private final AtomicBoolean isDataSyncRunning = new AtomicBoolean(false);
+    // Accessed only on the repository executor. Avoid repeating unsuccessful history queries on every poll.
+    private final Map<String, Long> nextHistoryCheck = new HashMap<>();
 
     private static final String ENTITY_TYPE = "DEVICE";
     private static final int MAX_ENRICHED_DEVICES = 20;
@@ -256,13 +262,17 @@ public class AgriRepositoryImpl implements AgriRepository {
     @Override
     public void clearLocalDataAsync() {
         prepareSessionClear();
-        executorService.execute(agriDao::clearSessionData);
+        executorService.execute(() -> {
+            nextHistoryCheck.clear();
+            agriDao.clearSessionData();
+        });
     }
 
     @Override
     public void clearLocalDataSync() {
         prepareSessionClear();
         runOnExecutorSync(() -> {
+            nextHistoryCheck.clear();
             agriDao.clearSessionData();
             return null;
         }, null);
@@ -376,7 +386,26 @@ public class AgriRepositoryImpl implements AgriRepository {
                 double lng = ThingsBoardParser.extractLongitude(telemetry, attrs);
                 long latestTs = ThingsBoardParser.extractLatestTimestamp(telemetry);
 
-                entities.add(new DeviceEntity(devId, devName, devLabel, battery, isActive, lat, lng));
+                DeviceEntity device = new DeviceEntity(devId, devName, devLabel, battery, isActive, lat, lng);
+                if (telemetry != null && !isSessionStale(epoch)) {
+                    String scope = SessionManager.chatScope(sessionManager.getServerUrl(), sessionManager.getToken(), devId);
+                    LastMeasurements display = updateMeasurements(api, devId, scope, telemetry, epoch, true);
+                    if (display != null) {
+                        LastReading latitude = display.get("latitude");
+                        LastReading longitude = display.get("longitude");
+                        if (latitude != null && longitude != null && latitude.measuredAt == longitude.measuredAt) {
+                            device.latitude = latitude.value;
+                            device.longitude = longitude.value;
+                            device.gpsTime = latitude.measuredAt;
+                        }
+                        LastReading charge = display.get("battery_percent");
+                        if (charge != null) {
+                            device.battery = (int) Math.round(charge.value);
+                            device.batteryTime = charge.measuredAt;
+                        }
+                    }
+                }
+                entities.add(device);
                 latestTelemetryTsList.add(latestTs);
             }
 
@@ -637,6 +666,7 @@ public class AgriRepositoryImpl implements AgriRepository {
                 if (isSessionStale(epoch) || !scope.equals(sessionManager.getCacheScope())) return false;
                 if (row != null) row.scope = scope;
                 agriDao.replaceSensorData(row);
+                CropReviewWorker.schedule(context, agriDao, row);
                 return true;
             } catch (IOException e) {
                 Log.w(TAG, "Không lấy được số đo mới cho AI: " + e.getClass().getSimpleName());
@@ -739,14 +769,16 @@ public class AgriRepositoryImpl implements AgriRepository {
                 Log.d(TAG, "Telemetry nhận từ ThingsBoard cho device " + deviceId + ": " + json.keySet());
 
                 SensorDataEntity entity = ThingsBoardParser.parseSensorData(json);
+                updateMeasurements(api, deviceId, scope, json, epoch, false);
                 if (!scope.equals(sessionManager.getCacheScope()) || isSessionStale(epoch)) return false;
                 if (entity != null) {
                     entity.scope = scope;
                     agriDao.replaceSensorData(entity);
+                    CropReviewWorker.schedule(context, agriDao, entity);
                     syncAlarmsAndThresholdAlerts(api, entity, json, epoch);
                     return true;
                 } else {
-                    // Thiết bị trên server chưa có dữ liệu telemetry -> xóa cache cũ để không hiện dữ liệu giả/cũ
+                    // Only clear the live sample. Display history is never passed to alert evaluation.
                     agriDao.deleteAllSensorData();
                     syncAlarmsAndThresholdAlerts(api, null, json, epoch);
                     return true;
@@ -802,6 +834,28 @@ public class AgriRepositoryImpl implements AgriRepository {
         return null;
     }
 
+    private LastMeasurements updateMeasurements(ThingsBoardApi api, String deviceId, String scope,
+                                                JsonObject json, long epoch, boolean includeLocation) {
+        if (scope.isEmpty() || isSessionStale(epoch)) return null;
+        long now = System.currentTimeMillis();
+        LastMeasurements display = new LastMeasurements(scope, agriDao.lastReadings(scope), json, now);
+        long end = display.missingTime(includeLocation);
+        if (end > 0 && now >= nextHistoryCheck.getOrDefault(scope, 0L)) {
+            try {
+                display.recover(api, deviceId, includeLocation);
+            } catch (IOException | RuntimeException e) {
+                Log.w(TAG, "Không lấy được lịch sử trạm: " + e.getClass().getSimpleName());
+            }
+            if (display.missingTime(includeLocation) > 0) nextHistoryCheck.put(scope, now + 60_000L);
+            else nextHistoryCheck.remove(scope);
+        }
+        if (isSessionStale(epoch) || !scope.equals(SessionManager.chatScope(
+                sessionManager.getServerUrl(), sessionManager.getToken(), deviceId))) return null;
+        List<LastReading> changes = display.changes();
+        if (!changes.isEmpty()) agriDao.saveLastReadings(changes);
+        return display;
+    }
+
     private Response<JsonObject> fetchTelemetryResponse(ThingsBoardApi api, String deviceId) throws IOException {
         try {
             Response<JsonArray> keysRes = api.getTelemetryKeys(ENTITY_TYPE, deviceId).execute();
@@ -838,8 +892,10 @@ public class AgriRepositoryImpl implements AgriRepository {
     }
 
     private void syncAlarmsAndThresholdAlerts(ThingsBoardApi api, SensorDataEntity entity, JsonObject telemetry, long epoch) {
+        String scope = sessionManager.getStationScope();
+        if (scope.isEmpty() || (entity != null && !scope.equals(entity.scope))) return;
         List<AlertEntity> serverAlarms = fetchServerAlarms(api);
-        if (isSessionStale(epoch)) {
+        if (isSessionStale(epoch) || !scope.equals(sessionManager.getStationScope())) {
             return;
         }
         if (telemetry.has("soil_valid") || telemetry.has("water_valid") || telemetry.has("bat_valid")) {
@@ -852,12 +908,12 @@ public class AgriRepositoryImpl implements AgriRepository {
                 addFirmwareAlert(alerts, frame, "alert_ph", "pH ngoài ngưỡng", "WARNING");
                 addFirmwareAlert(alerts, frame, "alert_battery_low", "Pin trạm thấp", "WARNING");
             }
-            agriDao.replaceAllAlerts(alerts);
+            agriDao.replaceAllAlerts(scope, alerts);
             return;
         }
         List<AlertEntity> merged = ThresholdAlertEvaluator.mergeAlerts(serverAlarms, entity);
         if (serverAlarms != null || !merged.isEmpty()) {
-            agriDao.replaceAllAlerts(merged);
+            agriDao.replaceAllAlerts(scope, merged);
         }
     }
 
@@ -869,12 +925,14 @@ public class AgriRepositoryImpl implements AgriRepository {
     }
 
     private void syncAlarmsSync(long epoch) {
+        String scope = sessionManager.getStationScope();
+        if (scope.isEmpty()) return;
         List<AlertEntity> serverAlarms = fetchServerAlarms(getThingsBoardApi());
-        if (isSessionStale(epoch)) {
+        if (isSessionStale(epoch) || !scope.equals(sessionManager.getStationScope())) {
             return;
         }
         if (serverAlarms != null) {
-            agriDao.replaceAllAlerts(serverAlarms);
+            agriDao.replaceAllAlerts(scope, serverAlarms);
         }
     }
 
@@ -894,14 +952,18 @@ public class AgriRepositoryImpl implements AgriRepository {
 
     @Override
     public LiveData<SensorData> getLatestSensorData() {
-        return Transformations.map(agriDao.getLatestSensorData(), entity -> {
-            if (entity == null || !sessionManager.getCacheScope().equals(entity.scope)) return null;
-            return new SensorData(
-                    entity.timestamp,
-                    entity.temperature, entity.humidity, entity.phValue,
-                    entity.nitrogen, entity.phosphorus, entity.potassium,
-                    entity.waterLevel, entity.ecValue
-            );
+        return Transformations.switchMap(activeDeviceNameLiveData, ignored -> {
+            String scope = sessionManager.getStationScope();
+            return Transformations.map(agriDao.observeDashboard(scope), rows -> {
+                if (scope.isEmpty() || !scope.equals(sessionManager.getStationScope()) || rows.isEmpty()) return null;
+                Map<String, Double> values = new HashMap<>();
+                Map<String, Long> times = new HashMap<>();
+                for (LastReading reading : rows) {
+                    values.put(reading.metric, reading.value);
+                    times.put(reading.metric, reading.measuredAt);
+                }
+                return new SensorData(values, times);
+            });
         });
     }
 
@@ -912,7 +974,9 @@ public class AgriRepositoryImpl implements AgriRepository {
             if (entities == null) {
                 return messages;
             }
+            String scope = sessionManager.getStationScope();
             for (AlertEntity entity : entities) {
+                if (scope.isEmpty() || !scope.equals(entity.scope)) continue;
                 messages.add(new AlertMessage(
                         entity.title, entity.content,
                         AlertMessage.parsePrioritySafe(entity.priority),
@@ -935,7 +999,9 @@ public class AgriRepositoryImpl implements AgriRepository {
                         entity.battery,
                         entity.isActive,
                         entity.latitude,
-                        entity.longitude
+                        entity.longitude,
+                        entity.gpsTime,
+                        entity.batteryTime
                 ));
             }
             return devices;

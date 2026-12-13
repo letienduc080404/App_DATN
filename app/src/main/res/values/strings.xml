@@ -4,4 +4,8 @@
     <string name="priority_danger">⚠ NGUY HIỂM</string>
     <string name="priority_warning">⚡ CẢNH BÁO</string>
     <string name="priority_info">ℹ THÔNG TIN</string>
+    <string name="no_station_measurements">Chưa có số đo hợp lệ</string>
+    <string name="last_measurement">Đo gần nhất\n%1$s</string>
+    <string name="last_per_sensor">Số đo gần nhất của từng cảm biến</string>
+    <string name="last_gps">Vị trí gần nhất · %1$s</string>
 </resources>

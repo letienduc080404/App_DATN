@@ -9,6 +9,7 @@ public class AlertEntity {
     public int id;
     
     public String title;
+    public String scope;
     public String content;
     public String priority; // DANGER, WARNING, INFO
     public String timestamp;

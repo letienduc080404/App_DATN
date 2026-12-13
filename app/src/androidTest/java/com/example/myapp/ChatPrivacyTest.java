@@ -10,6 +10,10 @@ import androidx.test.platform.app.InstrumentationRegistry;
 import com.example.myapp.data.local.AppDatabase;
 import com.example.myapp.data.local.SessionManager;
 import com.example.myapp.data.local.entities.ChatMessageEntity;
+import com.example.myapp.data.local.entities.CropProfile;
+import com.example.myapp.data.local.entities.LastReading;
+import com.example.myapp.data.repository.CropAssessment;
+import com.example.myapp.data.worker.CropReviewWorker;
 import com.example.myapp.data.local.entities.SensorDataEntity;
 import com.example.myapp.data.remote.GeminiApiHelper;
 import com.example.myapp.data.remote.ThingsBoardParser;
@@ -35,6 +39,7 @@ public class ChatPrivacyTest {
     private AppDatabase db;
     private String payload;
     private int requests;
+    private String responseCode = "OK";
     private GeminiApiHelper provider;
 
     private String jwt(String owner) {
@@ -62,7 +67,7 @@ public class ChatPrivacyTest {
             requests++;
             return new Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
                     .code(200).message("OK").body(ResponseBody.create(
-                        "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"OK\"}]}}]}",
+                        "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"" + responseCode + "\"}]}}]}",
                         MediaType.get("application/json"))).build();
         }).build();
         provider = new GeminiApiHelper(localOnly, new String[]{"local-test"});
@@ -169,7 +174,9 @@ public class ChatPrivacyTest {
             old.execSQL("INSERT INTO chat_messages(accountKey, messageText, isFromUser, timestamp) VALUES('same@example.invalid','LEGACY-PRIVATE',1,101)");
             old.setVersion(5);
         }
-        db = Room.databaseBuilder(context, AppDatabase.class, name).addMigrations(AppDatabase.MIGRATION_5_6).build();
+        db = Room.databaseBuilder(context, AppDatabase.class, name)
+                .addMigrations(AppDatabase.MIGRATION_5_6, AppDatabase.MIGRATION_6_7,
+                        AppDatabase.MIGRATION_7_8).build();
         assertEquals(1, db.agriDao().getChatMessagesByAccountSync("same@example.invalid").size());
         assertTrue(db.agriDao().getChatMessagesByAccountSync(scopeA).isEmpty());
         assertNull(db.agriDao().getSensorForChat(scopeA));
@@ -178,11 +185,101 @@ public class ChatPrivacyTest {
         assertFalse(payload.contains("9876.0"));
     }
 
+    @Test public void historicalDisplayIsIsolatedFromCurrentReadingsAndOtherAccounts() {
+        db.agriDao().saveLastReadings(java.util.Collections.singletonList(
+                new LastReading(scopeA, "soil_ec", 1700000000000L, 7981)));
+        db.agriDao().replaceSensorData(null);
+        db.close();
+        db = Room.databaseBuilder(context, AppDatabase.class, name).build();
+        assertEquals(7981, db.agriDao().lastReadings(scopeA).get(0).value, 0);
+        assertTrue(db.agriDao().lastReadings(scopeB).isEmpty());
+        assertNull(db.agriDao().getSensorForChat(scopeA));
+        assertTrue(provider.replyForScope(db.agriDao(), scopeA, "EC hiện tại?", "dummy-key", () -> true).success);
+        assertFalse(payload.contains("7981"));
+        db.agriDao().clearSessionData();
+        assertTrue(db.agriDao().lastReadings(scopeA).isEmpty());
+    }
+
     @Test public void failedRefreshMustNotReuseRecentCache() {
         reading(scopeA, System.currentTimeMillis(), 7643);
         assertTrue(provider.replyForScope(db.agriDao(), scopeA, "EC?", "dummy-key", () -> true, false).success);
         assertFalse(payload.contains("7643"));
         assertTrue(payload.contains("Chưa có số đo"));
+    }
+
+    @Test public void cropSurvivesLongChatsReopenLogoutAndClearingHistory() {
+        String other = SessionManager.chatScope(server, jwt("owner-A"), "device-B");
+        message(scopeA, "Lúa", true);
+        message(scopeA, "Cây con", true);
+        message(scopeA, "Cà chua", false);
+        message(scopeA, "Tôi nên trồng cây cà phê không?", true);
+        message(other, "Tôi trồng cà chua, giai đoạn ra hoa", true);
+        for (int i = 0; i < 24; i++) message(scopeA, "Trao đổi " + i, true);
+        assertEquals("Lúa · Cây con", db.agriDao().loadCrop(scopeA).label());
+        assertEquals("Cà chua · Ra hoa", db.agriDao().loadCrop(other).label());
+        assertTrue(db.agriDao().loadCrop(scopeB).crop.isEmpty());
+        db.agriDao().clearSessionData();
+        db.agriDao().deleteChatMessagesByAccount(scopeA);
+        db.close();
+        db = Room.databaseBuilder(context, AppDatabase.class, name).build();
+        assertTrue(provider.replyForScope(db.agriDao(), scopeA, "Trồng cây gì?", "dummy-key", () -> true).success);
+        assertTrue(payload.contains("Lúa · Cây con"));
+        assertFalse(payload.contains("Cà chua"));
+        db.agriDao().saveUserTurn(new ChatMessageEntity(scopeA, "Đang đẻ nhánh", true, System.currentTimeMillis()));
+        assertEquals("Lúa · Đẻ nhánh", db.agriDao().getCrop(scopeA).label());
+        db.agriDao().saveCrop(new CropProfile(other, "", "", ""));
+        assertTrue(db.agriDao().loadCrop(other).crop.isEmpty());
+    }
+
+    @Test public void cropReviewUsesAllowedDataOnceAndExpiresOrClears() {
+        long now = System.currentTimeMillis();
+        db.agriDao().saveCrop(new CropProfile(scopeA, "Lúa", "Cây con", "01/12/2026"));
+        message(scopeA, "PRIVATE-CHAT", true);
+        SensorDataEntity row = reading(scopeA, now, 1375);
+        responseCode = "EC,N,EC";
+        CropReviewWorker.review(db.agriDao(), scopeA, provider, "dummy-key", () -> true);
+        assertEquals(1, requests);
+        assertTrue(payload.contains("Lúa · Cây con"));
+        assertTrue(payload.contains("01/12/2026"));
+        for (String secret : new String[]{"PRIVATE-CHAT", "device-A", "owner-A", "server-marker",
+                "19.876543", "3.87", "81.73", "PRIVATE-SERVER-MARKER"}) assertFalse(payload.contains(secret));
+        CropProfile saved = db.agriDao().getCrop(scopeA);
+        assertNotNull(CropAssessment.warning(saved, row, now));
+        assertTrue(saved.review.contains("1375 µS/cm"));
+        assertEquals(saved.review.indexOf("1375"), saved.review.lastIndexOf("1375"));
+        assertTrue(saved.review.contains("24 mg/kg"));
+        assertNull(CropAssessment.warning(saved, row, now + 16 * 60_000));
+        assertNull(CropAssessment.warning(saved, reading(scopeB, now+1, 9000), now));
+        CropReviewWorker.review(db.agriDao(), scopeA, provider, "dummy-key", () -> true);
+        assertEquals(1, requests);
+        SensorDataEntity latest = reading(scopeA, now+2, 500);
+        assertFalse(CropAssessment.due(saved, latest, now));
+        saved.lastAttempt -= 16 * 60_000;
+        db.agriDao().saveCrop(saved);
+        responseCode = "OK";
+        CropReviewWorker.review(db.agriDao(), scopeA, provider, "dummy-key", () -> true);
+        assertEquals(2, requests);
+        assertEquals("", db.agriDao().getCrop(scopeA).review);
+        assertNull(CropAssessment.warning(db.agriDao().getCrop(scopeA), latest, now));
+    }
+
+    @Test public void noReviewForStaleDataOrInvalidResponseAndNoLateWrites() {
+        long now = System.currentTimeMillis();
+        db.agriDao().saveCrop(new CropProfile(scopeA, "Lúa", "Cây con", ""));
+        reading(scopeA, now - 3600_000, 600);
+        CropReviewWorker.review(db.agriDao(), scopeA, provider, "dummy-key", () -> true);
+        assertEquals(0, requests);
+        reading(scopeA, now, 500);
+        responseCode = "WATER";
+        CropReviewWorker.review(db.agriDao(), scopeA, provider, "dummy-key", () -> true);
+        CropProfile saved = db.agriDao().getCrop(scopeA);
+        assertEquals(1, requests);
+        assertNull(saved.review);
+        db.agriDao().saveCrop(saved.learn("Cà chua"));
+        assertEquals(0, db.agriDao().finishReview(scopeA, saved.lastAttempt, now, now+1000, "Late"));
+        assertNull(db.agriDao().getCrop(scopeA).review);
+        CropReviewWorker.review(db.agriDao(), scopeA, provider, "dummy-key", () -> false);
+        assertEquals(1, requests);
     }
 
     @Test public void staleReadingLogoutAndAccountSwitch() {

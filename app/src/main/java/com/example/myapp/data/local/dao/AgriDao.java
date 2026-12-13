@@ -9,13 +9,27 @@ import androidx.room.Transaction;
 
 import com.example.myapp.data.local.entities.AlertEntity;
 import com.example.myapp.data.local.entities.ChatMessageEntity;
+import com.example.myapp.data.local.entities.CropProfile;
 import com.example.myapp.data.local.entities.DeviceEntity;
+import com.example.myapp.data.local.entities.LastReading;
 import com.example.myapp.data.local.entities.SensorDataEntity;
 
 import java.util.List;
 
 @Dao
 public interface AgriDao {
+    @Query("SELECT * FROM last_readings WHERE scope = :scope")
+    List<LastReading> lastReadings(String scope);
+
+    @Query("SELECT * FROM last_readings WHERE scope = :scope AND metric NOT IN ('latitude','longitude','battery_percent')")
+    LiveData<List<LastReading>> observeDashboard(String scope);
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    void saveLastReadings(List<LastReading> readings);
+
+    @Query("DELETE FROM last_readings")
+    void deleteLastReadings();
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     void insertSensorData(SensorDataEntity data);
 
@@ -30,6 +44,47 @@ public interface AgriDao {
 
     @Query("SELECT * FROM (SELECT * FROM chat_messages WHERE accountKey = :scope AND includeInPrompt = 1 ORDER BY id DESC LIMIT :limit) ORDER BY id")
     List<ChatMessageEntity> recentChat(String scope, int limit);
+
+    @Query("SELECT * FROM crop_profiles WHERE scope = :scope")
+    CropProfile getCrop(String scope);
+
+    @Query("SELECT * FROM crop_profiles WHERE scope = :scope")
+    LiveData<CropProfile> observeCrop(String scope);
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    void saveCrop(CropProfile profile);
+
+    // Import old conversations once. An explicitly cleared profile is an empty row.
+    @Transaction
+    default CropProfile loadCrop(String scope) {
+        CropProfile profile = getCrop(scope);
+        if (profile != null) return profile;
+        profile = new CropProfile(scope, "", "", "");
+        if (scope.isEmpty()) return profile;
+        for (ChatMessageEntity turn : getChatMessagesByAccountSync(scope)) {
+            if (turn.isFromUser && turn.includeInPrompt) profile = profile.learn(turn.messageText);
+        }
+        saveCrop(profile);
+        return profile;
+    }
+
+    @Transaction
+    default void saveUserTurn(ChatMessageEntity turn) {
+        if (turn.isFromUser && turn.includeInPrompt && !turn.accountKey.isEmpty()) {
+            CropProfile current = loadCrop(turn.accountKey);
+            CropProfile next = current.learn(turn.messageText);
+            if (next != current) saveCrop(next);
+        }
+        insertChatMessage(turn);
+    }
+
+    @Query("UPDATE crop_profiles SET lastAttempt = :now WHERE scope = :scope AND lastAttempt = :previous "
+            + "AND crop = :crop AND stage = :stage AND planted = :planted")
+    int beginReview(String scope, String crop, String stage, String planted, long previous, long now);
+
+    @Query("UPDATE crop_profiles SET sampleTime = :sampleTime, validUntil = :expiry, review = :review "
+            + "WHERE scope = :scope AND lastAttempt = :attempt")
+    int finishReview(String scope, long attempt, long sampleTime, long expiry, String review);
 
     @Query("DELETE FROM sensor_data")
     void deleteAllSensorData();
@@ -82,11 +137,12 @@ public interface AgriDao {
     }
 
     @Transaction
-    default void replaceAllAlerts(List<AlertEntity> alerts) {
+    default void replaceAllAlerts(String scope, List<AlertEntity> alerts) {
         deleteAllAlerts();
         if (alerts != null) {
             for (AlertEntity alert : alerts) {
                 if (alert != null) {
+                    alert.scope = scope;
                     insertAlert(alert);
                 }
             }
@@ -96,6 +152,7 @@ public interface AgriDao {
     @Transaction
     default void clearSessionData() {
         deleteAllSensorData();
+        deleteLastReadings();
         deleteAllAlerts();
         deleteAllDevices();
     }

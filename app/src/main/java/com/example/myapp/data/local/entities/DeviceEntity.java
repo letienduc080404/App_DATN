@@ -16,6 +16,8 @@ public class DeviceEntity {
     public boolean isActive;
     public double latitude;
     public double longitude;
+    public Long gpsTime;
+    public Long batteryTime;
 
     public DeviceEntity(String deviceId, String name, String label, int battery,
                         boolean isActive, double latitude, double longitude) {
